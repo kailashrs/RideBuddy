@@ -11,20 +11,55 @@ import java.text.Normalizer
  * being sent as-is and clipped by the firmware.
  */
 object TftCallEncoder {
+    const val UnknownNumberLabel = "Unknown Number"
+    const val PrivateNumberLabel = "Private Number"
+
+    /**
+     * Normalises a caller label to protocol-safe ASCII for the cluster's name field.
+     *
+     * The cluster's font has no accented glyphs, so the value is NFD-normalised first —
+     * decomposing "é" into "e" plus a combining mark. Common word separators (`-`, `/`, `_`, `.`)
+     * become spaces so names like "Mom/Dad" or "Jean-Luc" stay readable, and repeated spaces are
+     * collapsed so the 19-byte field isn't wasted. Other non-ASCII characters and punctuation
+     * (such as apostrophes and emojis) are dropped. Returns null if nothing displayable remains.
+     */
+    internal fun sanitizeCallerName(value: String?): String? {
+        if (value == null) return null
+        return Normalizer.normalize(value, Normalizer.Form.NFD)
+            .map { ch ->
+                when (ch) {
+                    '-', '/', '_', '.' -> ' '
+                    in 'A'..'Z', in 'a'..'z', in '0'..'9', ' ' -> ch
+                    else -> null
+                }
+            }
+            .filterNotNull()
+            .joinToString("")
+            .replace(Regex(" +"), " ")
+            .trim()
+            .takeIf(String::isNotEmpty)
+    }
+
     /**
      * Caller name as a 20-byte packet: a `0x0A` tag then up to 19 zero-padded ASCII bytes.
-     *
-     * The cluster's font has no accented glyphs, so the name is NFD-normalised first —
-     * decomposing "é" into "e" plus a combining mark — and then filtered to letters, digits
-     * and spaces. The letter survives where a plain filter would have dropped the whole
-     * character. A name left empty by that filtering falls back to a label rather than
-     * showing a blank row next to a ringing phone.
+     * A name left empty after sanitising falls back to [UnknownNumberLabel].
      */
-    fun callerName(value: String): ByteArray {
-        val cleaned = Normalizer.normalize(value, Normalizer.Form.NFD)
-            .filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == ' ' }
-            .trim()
-            .ifBlank { "Unknown Number" }
+    fun callerName(value: String): ByteArray = callerName(value, fallbackNumber = null)
+
+    /**
+     * Caller name as a 20-byte packet, falling back to [fallbackNumber] if [name] is null or
+     * contains no displayable ASCII characters (e.g. non-Latin script or emoji-only contacts),
+     * and finally to [defaultLabel].
+     */
+    fun callerName(
+        name: String?,
+        fallbackNumber: String? = null,
+        defaultLabel: String = UnknownNumberLabel,
+    ): ByteArray {
+        val cleaned = sanitizeCallerName(name)
+            ?: sanitizeCallerName(fallbackNumber)
+            ?: sanitizeCallerName(defaultLabel)
+            ?: UnknownNumberLabel
         val ascii = cleaned.toByteArray(Charsets.US_ASCII)
         val packet = ByteArray(20)
         packet[0] = 10

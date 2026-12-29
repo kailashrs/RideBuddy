@@ -53,4 +53,42 @@ class TftCallEncoderTest {
         assertEquals("Jose", name.copyOfRange(1, 5).toString(Charsets.US_ASCII))
         assertEquals("+34", number.copyOfRange(0, 3).toString(Charsets.US_ASCII))
     }
+
+    @Test
+    fun callerNameNormalizesCommonSeparatorsAndCollapsesSpaces() {
+        assertEquals("Mom Dad", decodeCallerName(TftCallEncoder.callerName("Mom/Dad")))
+        assertEquals("Jean Luc", decodeCallerName(TftCallEncoder.callerName("Jean-Luc")))
+        assertEquals("Mom Home", decodeCallerName(TftCallEncoder.callerName("Mom - Home")))
+        assertEquals("Dr A P J Kalam", decodeCallerName(TftCallEncoder.callerName("Dr. A.P.J. Kalam")))
+        assertEquals("OBrien", decodeCallerName(TftCallEncoder.callerName("O'Brien")))
+    }
+
+    @Test
+    fun nonLatinOrEmojiOnlyNameFallsBackToNumberThenDefaultLabel() {
+        assertEquals(
+            "919876543210",
+            decodeCallerName(TftCallEncoder.callerName("अम्मा", fallbackNumber = "+919876543210")),
+        )
+        assertEquals(
+            "919876543210",
+            decodeCallerName(TftCallEncoder.callerName("❤️", fallbackNumber = "+919876543210")),
+        )
+        assertEquals(
+            TftCallEncoder.UnknownNumberLabel,
+            decodeCallerName(TftCallEncoder.callerName("अम्मा", fallbackNumber = null)),
+        )
+        assertEquals(
+            TftCallEncoder.PrivateNumberLabel,
+            decodeCallerName(
+                TftCallEncoder.callerName(
+                    name = null,
+                    fallbackNumber = null,
+                    defaultLabel = TftCallEncoder.PrivateNumberLabel,
+                ),
+            ),
+        )
+    }
+
+    private fun decodeCallerName(packet: ByteArray): String =
+        packet.copyOfRange(1, packet.size).takeWhile { it != 0.toByte() }.toByteArray().toString(Charsets.US_ASCII)
 }

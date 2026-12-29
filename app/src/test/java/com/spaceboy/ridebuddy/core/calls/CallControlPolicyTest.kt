@@ -1,9 +1,12 @@
 package com.spaceboy.ridebuddy.core.calls
 
 import android.telecom.Call
+import android.telecom.TelecomManager
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CallControlPolicyTest {
@@ -51,5 +54,46 @@ class CallControlPolicyTest {
         // A withheld number arrives as an empty handle.
         assertNull(telecomCallerNumber("tel", ""))
         assertNull(telecomCallerNumber(null, null))
+    }
+
+    @Test
+    fun `ringing helper covers real and simulated ringing only`() {
+        assertTrue(isTelecomRinging(Call.STATE_RINGING))
+        assertTrue(isTelecomRinging(Call.STATE_SIMULATED_RINGING))
+        assertFalse(isTelecomRinging(Call.STATE_ACTIVE))
+        assertFalse(isTelecomRinging(Call.STATE_HOLDING))
+        assertFalse(isTelecomRinging(Call.STATE_DIALING))
+    }
+
+    @Test
+    fun `call priority ranks ringing ahead of active and active ahead of holding or dialing`() {
+        assertTrue(telecomCallPriority(Call.STATE_RINGING) < telecomCallPriority(Call.STATE_ACTIVE))
+        assertTrue(telecomCallPriority(Call.STATE_SIMULATED_RINGING) < telecomCallPriority(Call.STATE_ACTIVE))
+        assertTrue(telecomCallPriority(Call.STATE_ACTIVE) < telecomCallPriority(Call.STATE_HOLDING))
+        assertTrue(telecomCallPriority(Call.STATE_ACTIVE) < telecomCallPriority(Call.STATE_DIALING))
+    }
+
+    @Test
+    fun `telecom caller number strips uri parameters and post dial digits and enforces presentation`() {
+        assertEquals(
+            "9876543210",
+            telecomCallerNumber("tel", "9876543210;phone-context=ims.mnc045.mcc404.3gppnetwork.org"),
+        )
+        assertEquals("+919876543210", telecomCallerNumber("tel", "+919876543210;cpc=ordinary"))
+        assertEquals("08012345678", telecomCallerNumber("tel", "08012345678;ext=404"))
+        assertEquals("+919876543210", telecomCallerNumber("tel", "+919876543210,1234"))
+        assertNull(telecomCallerNumber("tel", "Anonymous"))
+        assertNull(telecomCallerNumber("tel", "unknown"))
+        assertNull(telecomCallerNumber("tel", "+919876543210", TelecomManager.PRESENTATION_RESTRICTED))
+        assertNull(telecomCallerNumber("tel", "+919876543210", TelecomManager.PRESENTATION_UNKNOWN))
+        assertNull(telecomCallerNumber("tel", "+919876543210", TelecomManager.PRESENTATION_PAYPHONE))
+    }
+
+    @Test
+    fun `telecom caller display name enforces presentation and trims blanks`() {
+        assertEquals("Acme Desk", telecomCallerDisplayName("  Acme Desk  "))
+        assertNull(telecomCallerDisplayName("   "))
+        assertNull(telecomCallerDisplayName("Private Caller", TelecomManager.PRESENTATION_RESTRICTED))
+        assertNull(telecomCallerDisplayName("Unknown", TelecomManager.PRESENTATION_UNKNOWN))
     }
 }
