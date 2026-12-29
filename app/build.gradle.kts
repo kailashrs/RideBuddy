@@ -29,8 +29,8 @@ android {
         // CDM-only pairing path requires Android 16+ on every supported phone.
         minSdk = 36
         targetSdk = 37
-        versionCode = 109
-        versionName = "1.2.1"
+        versionCode = 110
+        versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
