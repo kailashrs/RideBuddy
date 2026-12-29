@@ -1,14 +1,15 @@
 package com.spaceboy.ridebuddy.core.alerts
 
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.net.URL
 import java.net.URLDecoder
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
-/** `Uri.Builder` is a stub off-device, so the assembled request is asserted here. */
-@RunWith(AndroidJUnit4::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class ForecastRequestAndroidTest {
     @Test
     fun theRequestCarriesEveryFieldTheResponseIsReadFor() {
@@ -23,7 +24,6 @@ class ForecastRequestAndroidTest {
         }
         assertEquals("12.970000", query["latitude"])
         assertEquals("77.594563", query["longitude"])
-        // The commas arrive percent-encoded; the live service reads them the same either way.
         assertEquals("weather_code,precipitation,wind_gusts_10m", query["current"])
         assertEquals("precipitation_probability", query["hourly"])
         assertEquals("3", query["forecast_hours"])

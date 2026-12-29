@@ -15,19 +15,18 @@ The UI uses Material 3 / Material You principles:
 
 ## Primary navigation
 
-Use a five-item Material 3 navigation bar on compact screens when the bike is not actively navigating. Show both icon and text label for every destination:
+Use a four-item adaptive Material 3 navigation suite (`NavigationSuiteScaffold`): a navigation bar on compact screens and a navigation rail on medium and expanded screens. Show both icon and text label for every top-level destination:
 
 | Destination | Purpose |
 |---|---|
 | Live | Connection status, live ride data, current ride, quick status |
-| History | Ride history, summaries, routes, performance trends |
 | Insights | Long-term totals, averages, records, and period comparisons |
-| Info | Bike identity, connection, firmware, protocol status |
-| Settings | Settings, permissions, notifications, about |
+| History | Ride history, trips, summaries, routes, performance trends |
+| Settings | Settings, motorcycle identity, permissions, diagnostics, about |
 
-Five peer destinations fit the Material 3 navigation bar limit on compact windows. On medium and expanded windows, adapt the same destinations to a navigation rail. Preserve each destination's state when switching tabs.
+Child and detail screens (`NavigationSettings`, `Diagnostics`, `RideDetail`, and `TripDetail`) are hosted in the same `MainActivity` via Navigation 3 (`NavDisplay`), hiding the top-level chrome while preserving state across tab switches.
 
-When navigation is active, switch to a dedicated full-screen navigation destination. Hide the normal navigation bar so the screen has one clear purpose, and restore the previous selected destination when navigation ends.
+When turn-by-turn navigation is active, `NavigationActivity` hosts the dedicated full-screen Google `NavigationView` task and returns to `MainActivity` when closed.
 
 ## First-run flow
 

@@ -1,15 +1,17 @@
 package com.spaceboy.ridebuddy.data
 
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.StringWriter
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.xml.sax.InputSource
 
-@RunWith(AndroidJUnit4::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class RideGpxTest {
     @Test
     fun aPlaceNameHoldingMarkupStaysWellFormedAndReadsBackIntact() {
@@ -18,7 +20,6 @@ class RideGpxTest {
 
         val gpx = write(ride, listOf(sample(12.9715937, 77.5945627)))
 
-        // Concatenation would have emitted the ampersand raw and produced a broken document.
         assertTrue(gpx, "&amp;" in gpx)
         val document = parse(gpx)
         assertEquals(

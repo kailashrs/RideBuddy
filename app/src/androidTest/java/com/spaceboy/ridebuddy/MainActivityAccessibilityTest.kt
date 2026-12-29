@@ -1,7 +1,5 @@
 package com.spaceboy.ridebuddy
 
-import android.content.Context
-import android.content.SharedPreferences
 import android.view.View
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -18,6 +16,8 @@ import androidx.test.espresso.matcher.ViewMatchers.isRoot
 import androidx.test.platform.app.InstrumentationRegistry
 import com.spaceboy.ridebuddy.data.AppSettings
 import com.spaceboy.ridebuddy.data.AppSettingsRepository
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.hamcrest.Matcher
 import org.junit.BeforeClass
 import org.junit.Rule
@@ -35,27 +35,27 @@ class MainActivityAccessibilityTest {
 
     @Test
     fun majorScreensPassAccessibilityChecks() {
-        composeRule.onNodeWithText("Skip setup").assertIsDisplayed()
+        composeRule.onNodeWithText("Skip").assertIsDisplayed()
         runAccessibilityScan()
-        composeRule.onNodeWithText("Skip setup").performClick()
+        composeRule.onNodeWithText("Skip").performClick()
         composeRule.waitForIdle()
 
-        listOf("Live", "History", "Insights", "Info", "More").forEach { destination ->
+        listOf("Live", "Insights", "History", "Settings").forEach { destination ->
             composeRule.onNodeWithTag("top-level-$destination").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("top-level-$destination").assertIsDisplayed()
             runAccessibilityScan()
         }
 
-        composeRule.onNodeWithText("Navigation").performScrollTo().performClick()
+        composeRule.onNodeWithText("Google Navigation key").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Route preferences").assertIsDisplayed()
+        composeRule.onNodeWithText("Google Navigation API key").assertIsDisplayed()
         runAccessibilityScan()
 
         composeRule.onNodeWithContentDescription("Back").performClick()
         composeRule.onNodeWithText("Connection details").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Connection state, GATT services, and recent activity").assertIsDisplayed()
+        composeRule.onNodeWithText("Share connection report").assertIsDisplayed()
         runAccessibilityScan()
     }
 
@@ -83,39 +83,23 @@ class MainActivityAccessibilityTest {
 }
 
 private class AppSettingsIsolationRule : ExternalResource() {
-    private lateinit var preferences: SharedPreferences
     private lateinit var repository: AppSettingsRepository
     private lateinit var originalSettings: AppSettings
-    private var originalPreferences: Map<String, *> = emptyMap<String, Any?>()
 
     override fun before() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        preferences = context.getSharedPreferences(AppSettingsPreferencesName, Context.MODE_PRIVATE)
-        originalPreferences = HashMap(preferences.all)
-
-        val application = context.applicationContext
         repository = context.appContainer.appSettings
-        originalSettings = repository.settings.value
-        repository.update { settings -> settings.copy(onboardingComplete = false) }
+        runBlocking {
+            originalSettings = repository.awaitLoaded()
+            repository.update { settings -> settings.copy(onboardingComplete = false) }
+            repository.settings.first { !it.onboardingComplete }
+        }
     }
 
     override fun after() {
-        repository.update { originalSettings }
-        val editor = preferences.edit().clear()
-        originalPreferences.forEach { (key, value) ->
-            when (value) {
-                is Boolean -> editor.putBoolean(key, value)
-                is Float -> editor.putFloat(key, value)
-                is Int -> editor.putInt(key, value)
-                is Long -> editor.putLong(key, value)
-                is String -> editor.putString(key, value)
-                is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
-            }
+        runBlocking {
+            repository.update { originalSettings }
+            repository.settings.first { it == originalSettings }
         }
-        check(editor.commit()) { "Could not restore app settings after accessibility test" }
-    }
-
-    private companion object {
-        const val AppSettingsPreferencesName = "app_settings"
     }
 }

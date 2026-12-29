@@ -6,7 +6,7 @@ vehicle-aware Bluetooth transport layer and safety-gated vehicle integration.
 
 ## Features
 
-- **Material You UI**: Adaptive layouts, light/dark modes, and dynamic color. Features Live, History, Insights, Info, and Settings destinations.
+- **Material You UI**: Adaptive bar/rail layouts (`NavigationSuiteScaffold`), single-Activity Navigation 3 detail routing, light/dark modes, and dynamic color. Features Live, Insights, History, and Settings destinations.
 - **BLE Telemetry**: Automatic background reconnection. Live speed, RPM and throttle with automatic ride recording; mileage is reported per ride, where an average means something.
 - **Google Navigation**: Share destinations directly from Google Maps. Full turn-by-turn routing via the Google Navigation SDK.
 - **Ride History**: Local SQLite history grouped by day, with this-week, this-month and custom date filters. Totals match the displayed rides. Includes performance records and long-term insights. Includes GPX/CSV export capabilities. Rides, records and insights are kept for good; each ride's second-by-second telemetry is kept for a rider-chosen window, one year by default.

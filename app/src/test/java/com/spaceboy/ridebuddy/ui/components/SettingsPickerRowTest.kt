@@ -1,25 +1,25 @@
 package com.spaceboy.ridebuddy.ui.components
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Storage
 import com.spaceboy.ridebuddy.data.SampleRetention
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
-/**
- * The retention choice outgrew a segmented button — five labels, each a phrase, split one
- * character per line. These cover the component that replaced it.
- */
-@RunWith(AndroidJUnit4::class)
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36])
 class SettingsPickerRowTest {
     @get:Rule
     val composeRule = createComposeRule()
@@ -32,14 +32,11 @@ class SettingsPickerRowTest {
 
         composeRule.onNodeWithText("Keep detailed telemetry").assertIsDisplayed()
         composeRule.onNodeWithText("1 year").assertIsDisplayed()
-        // Nothing is open, so the other options are nowhere on screen.
         composeRule.onNodeWithText("Keep everything").assertDoesNotExist()
     }
 
     @Test
     fun everyOptionIsOfferedInFullOnceThePickerOpens() {
-        // Starting on the shortest window keeps each option's text unique on screen, so a
-        // match below can only be the dialog's.
         show(SampleRetention.ThirtyDays)
 
         composeRule.onNodeWithText("Keep detailed telemetry").performClick()
