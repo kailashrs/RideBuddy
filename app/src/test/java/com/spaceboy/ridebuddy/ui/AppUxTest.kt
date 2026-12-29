@@ -1,7 +1,10 @@
 package com.spaceboy.ridebuddy.ui
 
 import com.spaceboy.ridebuddy.core.navigation.NavigationKeyUiState
+import com.spaceboy.ridebuddy.ui.screens.RideDetailContent
+import com.spaceboy.ridebuddy.ui.screens.RideDetailUiData
 import android.graphics.Bitmap
+import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
@@ -39,8 +42,9 @@ class AppUxTest {
         compose.setContent {
             Rs457Theme(themeMode = if (dark.value) ThemeMode.Dark else ThemeMode.Light, dynamicColor = false) {
                 val state = AppUiFixture.state(ui.value)
-                val actions = AppUiFixture.actions { ui.value = ui.value.copy(selectedDestination = it) }
-                MainScreen(ui.value, actions) { modifier -> MainScreenContent(modifier, state, actions) }
+                val actions = AppUiFixture.actions()
+                val backStack = rememberNavBackStack(AppRoute.Live)
+                MainScreen(ui.value, actions, backStack = backStack) { route, modifier -> MainScreenContent(route, modifier, state, actions) }
             }
         }
         for (night in listOf(false, true)) {
@@ -122,13 +126,14 @@ class AppUxTest {
     @Test fun settingsCarryTheMotorcycleIdentityAndSetupRows() {
         var navigation = 0; var permissions = 0; var developer = 0
         compose.setContent { Rs457Theme(dynamicColor = false) {
-            val ui = MainUiState(selectedDestination = TopLevelDestination.Settings)
+            val ui = MainUiState()
+            val backStack = rememberNavBackStack(AppRoute.Settings)
             val actions = AppUiFixture.actions().copy(
                 onOpenNavigationSettings = { navigation++ },
                 onOpenAppPermissions = { permissions++ },
                 onOpenDiagnostics = { developer++ },
             )
-            MainScreen(ui, actions) { modifier -> MainScreenContent(modifier, AppUiFixture.state(ui), actions) }
+            MainScreen(ui, actions, backStack = backStack) { route, modifier -> MainScreenContent(route, modifier, AppUiFixture.state(ui), actions) }
         } }
         compose.onNodeWithText("TESTVIN123456789").assertIsDisplayed()
         compose.onNodeWithText("Google Navigation key").performClick()
@@ -233,9 +238,10 @@ class AppUxTest {
     fun mainNavigationRemainsUsableAtLargeTextSizes() {
         RuntimeEnvironment.setFontScale(2f)
         compose.setContent { Rs457Theme(dynamicColor = false) {
-            val ui = MainUiState(selectedDestination = TopLevelDestination.Settings)
+            val ui = MainUiState()
+            val backStack = rememberNavBackStack(AppRoute.Settings)
             val actions = AppUiFixture.actions()
-            MainScreen(ui, actions) { modifier -> MainScreenContent(modifier, AppUiFixture.state(ui), actions) }
+            MainScreen(ui, actions, backStack = backStack) { route, modifier -> MainScreenContent(route, modifier, AppUiFixture.state(ui), actions) }
         } }
         val root = compose.onRoot().getUnclippedBoundsInRoot()
         for (destination in TopLevelDestination.entries) {
@@ -252,7 +258,7 @@ class AppUxTest {
         compose.setContent { Rs457Theme(dynamicColor = false) {
             val ui = MainUiState(transientMessage = "Could not read that destination", failedShare = "https://maps.app.goo.gl/x")
             val actions = AppUiFixture.actions().copy(onRetryShare = { calls += "retry" }, onMessageShown = { calls += "shown" })
-            MainScreen(ui, actions) { modifier -> MainScreenContent(modifier, AppUiFixture.state(ui), actions) }
+            MainScreen(ui, actions) { route, modifier -> MainScreenContent(route, modifier, AppUiFixture.state(ui), actions) }
         } }
         compose.onNodeWithText("Retry").performClick()
         compose.waitForIdle()

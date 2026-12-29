@@ -9,61 +9,40 @@ import org.junit.Test
 
 class MainViewModelNavigationStateTest {
     @Test
-    fun `a share selects Live, closes child screens and replaces an earlier failure`() {
+    fun `a share replaces an earlier failure and resets navigation starting`() {
         val state = MainUiState(
-            selectedDestination = TopLevelDestination.Settings,
-            isNavigationSettingsOpen = true,
-            isDiagnosticsOpen = true,
             failedShare = "Old link",
             isNavigationStarting = true,
-            navigationStartAttemptId = 9L,
         )
         val share = PendingShare(3L, "https://maps.app.goo.gl/x")
 
         val result = state.withPendingShare(share)
 
-        assertEquals(TopLevelDestination.Live, result.selectedDestination)
-        assertFalse(result.isNavigationSettingsOpen)
-        assertFalse(result.isDiagnosticsOpen)
         assertEquals(share, result.pendingShare)
         assertNull(result.failedShare)
         assertFalse(result.isNavigationStarting)
-        assertNull(result.navigationStartAttemptId)
     }
 
     @Test
     fun `completing a share clears it, but only the share it names`() {
-        val state = MainUiState(pendingShare = PendingShare(5L, "Current"), isNavigationStarting = true, navigationStartAttemptId = 6L)
+        val state = MainUiState(pendingShare = PendingShare(5L, "Current"), isNavigationStarting = true)
 
         assertSame(state, state.withCompletedShare(4L))
         val completed = state.withCompletedShare(5L)
         assertNull(completed.pendingShare)
         assertFalse(completed.isNavigationStarting)
-        assertNull(completed.navigationStartAttemptId)
     }
 
     @Test
     fun `a failed share is kept for Retry with its reason as the message`() {
-        val state = MainUiState(pendingShare = PendingShare(7L, "Unreadable link"))
+        val state = MainUiState(pendingShare = PendingShare(7L, "Unreadable link"), isNavigationStarting = true)
 
         assertSame(state, state.withFailedShare(6L, "Stale"))
         val failed = state.withFailedShare(7L, "Could not read that destination")
         assertNull(failed.pendingShare)
+        assertFalse(failed.isNavigationStarting)
         assertEquals("Unreadable link", failed.failedShare)
         assertEquals("Could not read that destination", failed.transientMessage)
-    }
-
-    @Test
-    fun `stale navigation start attempts cannot clear a newer attempt`() {
-        val firstAttempt = MainUiState().withNavigationStartAttempt(21L)
-        val secondAttempt = firstAttempt.withNavigationStartAttempt(22L)
-
-        val staleFinish = secondAttempt.withFinishedNavigationStartAttempt(21L)
-        val currentFinish = staleFinish.withFinishedNavigationStartAttempt(22L)
-
-        assertSame(secondAttempt, staleFinish)
-        assertFalse(currentFinish.isNavigationStarting)
-        assertNull(currentFinish.navigationStartAttemptId)
     }
 
     @Test
@@ -72,13 +51,12 @@ class MainViewModelNavigationStateTest {
         val share = PendingShare(31L, "Saved destination")
 
         SharedDestinationStateStore(savedStateHandle).persist(
-            MainUiState(pendingShare = share, isNavigationStarting = true, navigationStartAttemptId = 32L),
+            MainUiState(pendingShare = share, isNavigationStarting = true),
         )
         val restored = SharedDestinationStateStore(savedStateHandle).restore()
 
         assertEquals(share, restored.pendingShare)
         assertFalse(restored.isNavigationStarting)
-        assertNull(restored.navigationStartAttemptId)
     }
 
     @Test

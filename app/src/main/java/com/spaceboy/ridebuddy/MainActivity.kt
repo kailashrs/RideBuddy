@@ -1,7 +1,5 @@
 package com.spaceboy.ridebuddy
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -12,77 +10,76 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.navigation3.runtime.NavKey
+import androidx.navigation3.runtime.rememberNavBackStack
 import com.spaceboy.ridebuddy.ble.shouldAutoConnectOnLaunch
 import com.spaceboy.ridebuddy.core.companion.BikeAssociationState
 import com.spaceboy.ridebuddy.core.diagnostics.diagnosticsReport
-import com.spaceboy.ridebuddy.core.tft.StationaryTftSafetyReason
+import com.spaceboy.ridebuddy.core.navigation.NavigationDestination
 import com.spaceboy.ridebuddy.core.tft.StationaryTftPhase
+import com.spaceboy.ridebuddy.core.tft.StationaryTftSafetyReason
 import com.spaceboy.ridebuddy.core.tft.StationaryTftTestResult
 import com.spaceboy.ridebuddy.data.AppSettings
+import com.spaceboy.ridebuddy.data.db.Destination
 import com.spaceboy.ridebuddy.data.toCsv
 import com.spaceboy.ridebuddy.domain.BikeConnectionState
 import com.spaceboy.ridebuddy.domain.ConnectionAttemptTrigger
 import com.spaceboy.ridebuddy.service.BikeConnectionService
+import com.spaceboy.ridebuddy.ui.AppRoute
+import com.spaceboy.ridebuddy.ui.LiveTelemetryStreams
 import com.spaceboy.ridebuddy.ui.MainScreen
 import com.spaceboy.ridebuddy.ui.MainScreenActions
-import com.spaceboy.ridebuddy.ui.LiveTelemetryStreams
 import com.spaceboy.ridebuddy.ui.MainScreenContent
 import com.spaceboy.ridebuddy.ui.MainScreenState
 import com.spaceboy.ridebuddy.ui.OnboardingScreen
 import com.spaceboy.ridebuddy.ui.labelResource
-import com.spaceboy.ridebuddy.ui.screens.MoreSettingsActions
+import com.spaceboy.ridebuddy.ui.popRoute
+import com.spaceboy.ridebuddy.ui.pushRoute
+import com.spaceboy.ridebuddy.ui.screens.RideDetailScreen
+import com.spaceboy.ridebuddy.ui.screens.TripDetailScreen
+import com.spaceboy.ridebuddy.ui.selectTopLevel
 import com.spaceboy.ridebuddy.ui.theme.Rs457Theme
-import com.spaceboy.ridebuddy.core.navigation.NavigationDestination
-import com.spaceboy.ridebuddy.data.db.Destination
 import java.io.File
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Hosts onboarding, the main Compose screens, permission settings and exports.
- * Navigation and ride details have their own Activities.
- *
- * Feature state belongs to [MainViewModel] and [AppContainer]. This Activity owns platform
- * interactions and permission UI state; [BikeConnectionActions] handles the shared pairing flow.
- *
- * Permission state is mirrored into Compose-observable fields and re-read in [onResume],
- * because the rider can grant or revoke any of it in system settings while the app is in
- * the background, and none of that produces a callback.
+ * Hosts onboarding, the single-Activity Navigation 3 graph, permission launchers, and exports.
+ * Turn-by-turn guidance runs in [NavigationActivity] because the Google Navigation SDK owns a
+ * dedicated `NavigationView` task lifecycle.
  */
 class MainActivity : ComponentActivity() {
     private var appNotificationPermissionGranted by mutableStateOf(false)
     private var nearbyDeviceAccessGranted by mutableStateOf(false)
     private var preciseLocationGranted by mutableStateOf(false)
     private var backgroundLocationGranted by mutableStateOf(false)
-    private var navigationStartJob: Job? = null
+    private var pendingOpenNavigationSettings by mutableStateOf(false)
     private val viewModel: MainViewModel by viewModels {
         MainViewModel.factory(appContainer)
     }
-
-    // Result launchers must be registered before the Activity is started, so they are all
-    // declared as fields rather than created where they are used.
 
     private val bikeConnectionActions = BikeConnectionActions(
         activity = this,
@@ -101,7 +98,7 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
         refreshRuntimePermissionState()
-        if (preciseLocationGranted && viewModel.connectionState.value !is BikeConnectionState.Disconnected) {
+        if (preciseLocationGranted && viewModel.connectionState.value.hasActiveSession()) {
             BikeConnectionService.enableLocation(this)
         }
         viewModel.showMessage(
@@ -109,7 +106,6 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    /** Contacts are what turn a caller's number into their name on the cluster. */
     private val contactsPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { }
@@ -124,67 +120,59 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (savedInstanceState == null) handleIncomingIntent(intent)
+        if (savedInstanceState == null) handleShareIntent(intent)
 
         setContent {
             val uiState = viewModel.uiState.collectAsStateWithLifecycle().value
             val settings = viewModel.settings.collectAsStateWithLifecycle().value
+            val settingsLoaded = viewModel.settingsLoaded.collectAsStateWithLifecycle().value
+            val bikeAssociation = viewModel.bikeAssociation.collectAsStateWithLifecycle().value
+            val backStack = rememberNavBackStack(AppRoute.Live)
             val pendingShare = uiState.pendingShare
+
+            LaunchedEffect(pendingShare?.requestId) {
+                if (pendingShare != null) backStack.selectTopLevel(TopLevelDestination.Live)
+            }
             LaunchedEffect(pendingShare?.requestId, uiState.navigationKey.isLoading) {
-                if (!uiState.navigationKey.isLoading) pendingShare?.let { share ->
-                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                        startShare(share.destination, share.requestId)
+                if (!uiState.navigationKey.isLoading) {
+                    pendingShare?.let { share ->
+                        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                            startShare(share.destination, share.requestId)
+                        }
                     }
                 }
             }
-            val bikeAssociation = appContainer.bikeCompanionManager.state
-                .collectAsStateWithLifecycle().value
-            val settingsActions = remember {
-                MoreSettingsActions(
-                    onCallerDisplayChanged = { enabled ->
-                        viewModel.setCallerDisplay(enabled)
-                        if (enabled && checkSelfPermission(Manifest.permission.READ_CONTACTS) !=
-                            PackageManager.PERMISSION_GRANTED
-                        ) {
-                            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-                        }
-                    },
-                    onTftCallControlsChanged = viewModel::setTftCallControls,
-                    onRideStartSpeedChanged = viewModel::setRideStartSpeed,
-                    onRideStopSpeedChanged = viewModel::setRideStopSpeed,
-                    onRideStopDelayChanged = viewModel::setRideStopDelay,
-                    onOverspeedAlertsChanged = viewModel::setOverspeedAlerts,
-                    onOverspeedThresholdChanged = viewModel::setOverspeedThreshold,
-                    onRpmAlertsChanged = viewModel::setRpmAlerts,
-                    onRpmThresholdChanged = viewModel::setRpmThreshold,
-                    onAccelerationAlertsChanged = viewModel::setAccelerationAlerts,
-                    onBrakingAlertsChanged = viewModel::setBrakingAlerts,
-                    onWeatherAlertsChanged = viewModel::setWeatherAlerts,
-                    onHazardAlertsChanged = viewModel::setHazardAlerts,
-                    onTftNavigationOutputChanged = viewModel::setTftNavigationOutput,
-                    onTftTextModeChanged = viewModel::setTftTextMode,
-                    onSampleRetentionChanged = viewModel::setSampleRetention,
-                    onThemeModeChanged = viewModel::setThemeMode,
-                    onDynamicColorChanged = viewModel::setDynamicColor,
-                    onHighContrastChanged = viewModel::setHighContrast,
-                    onBleCaptureEnabledChanged = viewModel::setBleCaptureEnabled,
-                    onPersistConnectionDiagnosticsChanged = viewModel::setPersistConnectionDiagnostics,
-                )
+            LaunchedEffect(pendingOpenNavigationSettings, settings.onboardingComplete) {
+                if (pendingOpenNavigationSettings && settings.onboardingComplete) {
+                    pendingOpenNavigationSettings = false
+                    backStack.selectTopLevel(TopLevelDestination.Settings)
+                    backStack.pushRoute(AppRoute.NavigationSettings)
+                }
             }
-            val mainScreenActions = remember(settingsActions) { createMainScreenActions(settingsActions) }
+            val mapReady = when {
+                uiState.navigationKey.isLoading -> null
+                else -> uiState.navigationKey.isApplied
+            }
+            val mainScreenActions = remember(backStack) { createMainScreenActions(backStack) }
             LaunchedEffect(Unit) { maybeAutoConnect() }
             Rs457Theme(
                 themeMode = settings.themeMode,
                 dynamicColor = settings.dynamicColor,
                 highContrast = settings.highContrast,
             ) {
-                if (!settings.onboardingComplete) {
-                    OnboardingRoute(
-                        uiState = uiState,
-                        bikeAssociation = bikeAssociation,
-                    )
+                if (!settingsLoaded) {
+                    Surface(Modifier.fillMaxSize()) {}
+                } else if (!settings.onboardingComplete) {
+                    OnboardingRoute(uiState = uiState, bikeAssociation = bikeAssociation)
                 } else {
-                    MainScreenRoute(uiState, settings, bikeAssociation, mainScreenActions)
+                    MainScreenRoute(
+                        uiState = uiState,
+                        settings = settings,
+                        bikeAssociation = bikeAssociation,
+                        backStack = backStack,
+                        mapReady = mapReady,
+                        actions = mainScreenActions,
+                    )
                 }
                 uiState.tftTestConfirmation?.let { message ->
                     TftTestConfirmationDialog(
@@ -199,8 +187,6 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun OnboardingRoute(uiState: MainUiState, bikeAssociation: BikeAssociationState) {
         val connectionState = viewModel.connectionState.collectAsStateWithLifecycle().value
-        // The checklist needs two booleans, not the frames themselves. Collecting the frames would
-        // re-compose the whole checklist four times a second while the bike is connected.
         val telemetryReceiving by remember(viewModel) {
             viewModel.telemetry.map { frame -> frame != null }.distinctUntilChanged()
         }.collectAsStateWithLifecycle(false)
@@ -221,10 +207,10 @@ class MainActivity : ComponentActivity() {
             onAssociateBike = bikeConnectionActions::requestConnection,
             onRequestAppNotificationPermission = ::requestAppNotificationPermission,
             onSetUpNavigation = {
-                viewModel.completeOnboarding()
-                viewModel.openNavigationSettings()
+                viewModel.updateSettings { it.copy(onboardingComplete = true) }
+                pendingOpenNavigationSettings = true
             },
-            onComplete = viewModel::completeOnboarding,
+            onComplete = { viewModel.updateSettings { it.copy(onboardingComplete = true) } },
         )
     }
 
@@ -233,21 +219,12 @@ class MainActivity : ComponentActivity() {
         uiState: MainUiState,
         settings: AppSettings,
         bikeAssociation: BikeAssociationState,
+        backStack: MutableList<NavKey>,
+        mapReady: Boolean?,
         actions: MainScreenActions,
     ) {
-        MainScreen(uiState = uiState, actions = actions) { modifier ->
-            MainScreenContentRoute(modifier, uiState, settings, bikeAssociation, actions)
-        }
-    }
-
-    @Composable
-    private fun MainScreenContentRoute(
-        modifier: Modifier,
-        uiState: MainUiState,
-        settings: AppSettings,
-        bikeAssociation: BikeAssociationState,
-        actions: MainScreenActions,
-    ) {
+        val rides = viewModel.rides.collectAsStateWithLifecycle().value
+        val trips = viewModel.trips.collectAsStateWithLifecycle().value
         val live = remember(viewModel) {
             LiveTelemetryStreams(
                 telemetry = viewModel.telemetry,
@@ -258,40 +235,63 @@ class MainActivity : ComponentActivity() {
                 accelerationG = viewModel.accelerationG,
             )
         }
-        MainScreenContent(
-            modifier = modifier,
-            state = MainScreenState(
-                uiState = uiState,
-                connectionState = viewModel.connectionState.collectAsStateWithLifecycle().value,
-                identity = viewModel.identity.collectAsStateWithLifecycle().value,
-                bleCapture = viewModel.bleCapture.collectAsStateWithLifecycle().value,
-                live = live,
-                rides = viewModel.rides.collectAsStateWithLifecycle().value,
-                trips = viewModel.trips.collectAsStateWithLifecycle().value,
-                insights = viewModel.insights.collectAsStateWithLifecycle().value,
-                insightPeriod = viewModel.selectedInsightPeriod.collectAsStateWithLifecycle().value,
-                guidance = viewModel.guidance.collectAsStateWithLifecycle().value,
-                destinations = viewModel.destinations.collectAsStateWithLifecycle().value,
-                settings = settings,
-                bikeAssociation = bikeAssociation,
-                backgroundLocationGranted = backgroundLocationGranted,
-            ),
-            actions = actions,
+        val state = MainScreenState(
+            uiState = uiState,
+            connectionState = viewModel.connectionState.collectAsStateWithLifecycle().value,
+            identity = viewModel.identity.collectAsStateWithLifecycle().value,
+            bleCapture = viewModel.bleCapture.collectAsStateWithLifecycle().value,
+            live = live,
+            rides = rides,
+            trips = trips,
+            insights = viewModel.insights.collectAsStateWithLifecycle().value,
+            insightPeriod = viewModel.selectedInsightPeriod.collectAsStateWithLifecycle().value,
+            guidance = viewModel.guidance.collectAsStateWithLifecycle().value,
+            destinations = viewModel.destinations.collectAsStateWithLifecycle().value,
+            settings = settings,
+            bikeAssociation = bikeAssociation,
+            backgroundLocationGranted = backgroundLocationGranted,
         )
+        MainScreen(
+            uiState = uiState,
+            actions = actions,
+            backStack = backStack,
+            rideDetailEntry = { rideId, onBack ->
+                RideDetailScreen(
+                    rideId = rideId,
+                    rideRepository = viewModel.rideRepository,
+                    rideRecorder = viewModel.rideRecorder,
+                    settingsFlow = viewModel.settings,
+                    mapReady = mapReady,
+                    onBack = onBack,
+                )
+            },
+            tripDetailEntry = { tripId, onRideSelected, onBack ->
+                TripDetailScreen(
+                    tripId = tripId,
+                    trips = trips,
+                    allRides = rides,
+                    units = settings.distanceUnits,
+                    mapReady = mapReady,
+                    rideRepository = viewModel.rideRepository,
+                    tripRepository = viewModel.tripRepository,
+                    onRideSelected = { onRideSelected(it.id) },
+                    onBack = onBack,
+                )
+            },
+        ) { route, modifier ->
+            MainScreenContent(route, modifier, state, actions)
+        }
     }
 
-    private fun createMainScreenActions(settingsActions: MoreSettingsActions) = MainScreenActions(
-        onDestinationSelected = viewModel::selectDestination,
-        onOpenNavigationSettings = viewModel::openNavigationSettings,
-        onCloseNavigationSettings = viewModel::closeNavigationSettings,
-        onOpenDiagnostics = viewModel::openDiagnostics,
-        onCloseDiagnostics = viewModel::closeDiagnostics,
+    private fun createMainScreenActions(backStack: MutableList<NavKey>) = MainScreenActions(
+        onOpenNavigationSettings = { backStack.pushRoute(AppRoute.NavigationSettings) },
+        onOpenDiagnostics = { backStack.pushRoute(AppRoute.Diagnostics) },
         onSaveNavigationApiKey = viewModel::saveNavigationApiKey,
         onRemoveNavigationApiKey = viewModel::removeNavigationApiKey,
         onTestNavigationApiKey = viewModel::testNavigationApiKey,
         onDisconnectBike = { BikeConnectionService.disconnect(this) },
         onEndRide = { BikeConnectionService.endRide(this) },
-        onNavigateTo = ::navigateTo,
+        onNavigateTo = { destination -> navigateTo(destination, backStack) },
         onOpenGoogleMaps = ::openGoogleMaps,
         onRenameDestination = viewModel::renameDestination,
         onDeleteDestination = viewModel::deleteDestination,
@@ -299,23 +299,22 @@ class MainActivity : ComponentActivity() {
         onRetryShare = viewModel::retryFailedShare,
         onOpenActiveNavigation = ::openActiveNavigation,
         onStopNavigation = ::stopNavigation,
-        onCancelNavigationStart = ::cancelNavigationStart,
+        onCancelNavigationStart = viewModel::cancelPendingShare,
         onInsightPeriodSelected = viewModel::selectInsightPeriod,
         onClearRideHistory = viewModel::clearRideHistory,
         onExportRideHistory = ::exportRideHistory,
         onAssociateBike = bikeConnectionActions::requestConnection,
         onForgetBike = ::forgetBike,
-        onRideSelected = { ride -> startActivity(RideDetailActivity.intent(this, ride.id)) },
-        onTripSelected = { trip -> startActivity(TripDetailActivity.intent(this, trip.trip.id)) },
+        onRideSelected = { ride -> backStack.pushRoute(AppRoute.RideDetail(ride.id)) },
+        onTripSelected = { trip -> backStack.pushRoute(AppRoute.TripDetail(trip.trip.id)) },
         onSaveTrip = viewModel::saveTrip,
-        onDistanceUnitsChanged = viewModel::setDistanceUnits,
-        onVoiceGuidanceChanged = viewModel::setVoiceGuidance,
-        onAvoidTollsChanged = viewModel::setAvoidTolls,
-        onAvoidHighwaysChanged = viewModel::setAvoidHighways,
-        onAvoidFerriesChanged = viewModel::setAvoidFerries,
-        onAutoStartSharedChanged = viewModel::setAutoStartSharedDestinations,
-        settingsActions = settingsActions,
-        onResetOnboarding = viewModel::resetOnboarding,
+        onUpdateSettings = viewModel::updateSettings,
+        onCallerDisplayChanged = { enabled ->
+            viewModel.updateSettings { it.copy(callerDisplay = enabled) }
+            if (enabled && checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+                contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+            }
+        },
         onExportDiagnostics = ::exportDiagnostics,
         onExportBleCapture = ::exportBleCapture,
         onClearBleCapture = viewModel::clearBleCapture,
@@ -327,40 +326,23 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIncomingIntent(intent)
+        handleShareIntent(intent)
     }
 
-    /**
-     * Re-reads everything the rider can change outside the app: runtime permissions and the
-     * companion association. None of these notify on change, so a
-     * resume is the only reliable point to reconcile them.
-     */
     override fun onResume() {
         super.onResume()
         refreshRuntimePermissionState()
         backgroundLocationGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
         val container = appContainer
-        // CDM Binder IPCs are not safe to run inline on Main: each call costs
-        // ~10-50ms on cold-cache devices and onResume runs on every resume.
-        // lifecycleScope cancels the work when the activity is destroyed, so the
-        // late state update never lands on a dead view tree.
         lifecycleScope.launch(Dispatchers.IO) {
-            // Reconciles what the system knows against what the app stored — the rider can remove
-            // the association from system settings while the app is backgrounded. Registration
-            // itself is not repeated here: the manager does it once at startup and again when an
-            // association is accepted, and re-registering on every resume only made it harder to
-            // see which call was the one that mattered.
             container.bikeCompanionManager.refresh()
         }
-        if (viewModel.connectionState.value !is BikeConnectionState.Disconnected &&
-            viewModel.connectionState.value !is BikeConnectionState.Failed
-        ) {
+        if (preciseLocationGranted && viewModel.connectionState.value.hasActiveSession()) {
             BikeConnectionService.enableLocation(this)
         }
     }
 
-    /** Mirrors the current runtime-permission grants into the Compose-observable fields. */
     private fun refreshRuntimePermissionState() {
         nearbyDeviceAccessGranted = requiredNearbyDevicePermissions().all { permission ->
             ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
@@ -397,35 +379,15 @@ class MainActivity : ComponentActivity() {
             .onFailure { viewModel.showMessage(getString(failureMessageRes)) }
     }
 
-    /** Handles one-shot launch commands before dispatching ordinary share intents. */
-    private fun handleIncomingIntent(intent: Intent?) {
-        handleShareIntent(intent)
-    }
-
-    /**
-     * Handles a destination shared from another app.
-     *
-     * The intent is consumed *before* validation, by replacing it with a blank one. A share
-     * intent stays attached to the Activity across recreation, so leaving it in place would
-     * mean re-processing the same share — and, for input that fails validation, re-showing
-     * the same error on every rotation.
-     */
     private fun handleShareIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return
         val destination = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
-
-        // ACTION_SEND remains attached to a recreated Activity unless it is explicitly consumed.
-        // Consume it before validation so malformed input is not retried after recreation.
         setIntent(Intent(this, MainActivity::class.java))
         if (destination.isEmpty()) return
         if (destination.length > MaxDestinationInputLength) {
             viewModel.showMessage(getString(R.string.destination_too_long))
             return
         }
-        navigationStartJob?.cancel()
-        // Always queued, never parked in the field behind a confirmation sheet: the route
-        // preview is now the prompt, so a second one before it would ask twice. The setting
-        // decides whether that preview is skipped too, at the launch below.
         viewModel.queueShare(destination)
     }
 
@@ -433,43 +395,39 @@ class MainActivity : ComponentActivity() {
         arrayOf(Manifest.permission.BLUETOOTH_CONNECT)
 
     /**
-     * Turns a share into a route preview. A newer share always cancels the one in flight, and a
-     * share that has been superseded or consumed elsewhere is abandoned silently.
+     * Turns a share into a route preview. Structured cancellation via [LaunchedEffect] guarantees
+     * that a newer share or cancel immediately aborts the in-flight OkHttp call.
      */
     private suspend fun startShare(rawDestination: String, requestId: Long) {
-        val currentJob = currentCoroutineContext().job
-        navigationStartJob?.takeIf { it !== currentJob }?.cancel()
-        navigationStartJob = currentJob
-
-        fun superseded(): Boolean = viewModel.uiState.value.pendingShare?.requestId != requestId
-
-        var navigationStartAttemptId: Long? = null
+        viewModel.setNavigationStarting(requestId, true)
         try {
-            if (superseded()) return
-            navigationStartAttemptId = viewModel.beginNavigationStart()
             navigationKeyProblem()?.let { problem ->
+                if (!viewModel.uiState.value.navigationKey.isConfigured) {
+                    pendingOpenNavigationSettings = true
+                }
                 viewModel.failShare(requestId, problem)
                 return
             }
             val parsed = appContainer.destinationParser.parse(rawDestination.trim())
-            if (superseded()) return
             parsed.fold(
                 onSuccess = { place ->
-                    // A share only skips the preview's Go when the rider opted into that.
                     openPreview(place, autoStartGuidance = viewModel.settings.value.autoStartSharedDestinations)
                     viewModel.completeShare(requestId)
                 },
-                onFailure = { error -> viewModel.failShare(requestId, error.message ?: "Could not read that destination") },
+                onFailure = { error ->
+                    viewModel.failShare(requestId, error.message ?: "Could not read that destination")
+                },
             )
         } finally {
-            navigationStartAttemptId?.let(viewModel::finishNavigationStart)
-            if (navigationStartJob === currentJob) navigationStartJob = null
+            viewModel.setNavigationStarting(requestId, false)
         }
     }
 
-    /** A recent or saved place: its coordinates are known, so the preview opens straight away. */
-    private fun navigateTo(destination: Destination) {
+    private fun navigateTo(destination: Destination, backStack: MutableList<NavKey>) {
         navigationKeyProblem()?.let { problem ->
+            if (!viewModel.uiState.value.navigationKey.isConfigured) {
+                backStack.pushRoute(AppRoute.NavigationSettings)
+            }
             viewModel.showMessage(problem)
             return
         }
@@ -479,15 +437,11 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    /** Why a route cannot start yet, or null when it can. Opens the key setup when that is why. */
     private fun navigationKeyProblem(): String? {
         val key = viewModel.uiState.value.navigationKey
         return when {
             key.isLoading -> "Navigation setup is still loading"
-            !key.isConfigured -> {
-                viewModel.openNavigationSettings()
-                "Add a Google Navigation key to start a route."
-            }
+            !key.isConfigured -> "Add a Google Navigation key to start a route."
             else -> null
         }
     }
@@ -496,18 +450,10 @@ class MainActivity : ComponentActivity() {
         startActivity(NavigationActivity.intent(this, place, autoStartGuidance = autoStartGuidance))
     }
 
-    /** Shares are the way in for a new place, so this opens Maps for the rider to find and share one. */
     private fun openGoogleMaps() {
         startActivity(Intent(Intent.ACTION_VIEW, "https://www.google.com/maps".toUri()))
     }
 
-    /** Backs out of a route lookup; the share is dropped, since backing out is the rider's answer. */
-    private fun cancelNavigationStart() {
-        navigationStartJob?.cancel()
-        viewModel.uiState.value.pendingShare?.requestId?.let(viewModel::completeShare)
-    }
-
-    /** Brings the map back for guidance that is already running in the background. */
     private fun openActiveNavigation() {
         runCatching {
             startActivity(NavigationActivity.activeGuidanceIntent(this))
@@ -516,9 +462,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** The same stop the handlebar EXIT takes. */
     private fun stopNavigation() {
-        navigationStartJob?.cancel()
+        viewModel.cancelPendingShare()
         appContainer.applicationScope.launch { appContainer.navigationController.stop() }
     }
 
@@ -546,8 +491,7 @@ class MainActivity : ComponentActivity() {
         val report = appContainer.bleCaptureRecorder.exportText()
         launchExternalActivity(
             Intent.createChooser(
-                Intent(Intent.ACTION_SEND)
-                    .setType("text/plain")
+                Intent(Intent.ACTION_SEND).setType("text/plain")
                     .putExtra(Intent.EXTRA_SUBJECT, "RideBuddy BLE capture")
                     .putExtra(Intent.EXTRA_TEXT, report),
                 "Share BLE capture",
@@ -585,13 +529,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * Runs the parked display validation: both phases in one pass, asking the rider to
-     * confirm each as it happens.
-     *
-     * Gated on a verified link, since every phase is a sequence of acknowledged writes that
-     * would simply fail without one.
-     */
     private fun runStationaryTest() {
         val container = appContainer
         if (viewModel.connectionState.value !is BikeConnectionState.Connected || !viewModel.diagnostics.value.authenticated) {
@@ -599,11 +536,10 @@ class MainActivity : ComponentActivity() {
             return
         }
         lifecycleScope.launch {
-            // A phase that looks wrong does not stop the run. The two surfaces are independent,
-            // and knowing whether the second one also failed is what separates a broken link from
-            // a broken pictogram — asking for it later would mean parking up a second time.
-            val faults = StationaryTftPhase.entries.mapNotNull { phase ->
-                if (!runStationaryPhase(phase)) phase else null
+            val faults = container.clusterDisplay.withExclusiveTestAccess {
+                StationaryTftPhase.entries.mapNotNull { phase ->
+                    if (!runStationaryPhase(phase)) phase else null
+                }
             }
             viewModel.showMessage(
                 if (faults.isEmpty()) {
@@ -620,7 +556,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Runs one phase and asks the rider about it. Returns false if it did not look right. */
     private suspend fun runStationaryPhase(phase: StationaryTftPhase): Boolean {
         val container = appContainer
         when (val result = container.stationaryTftValidator.run(phase)) {
@@ -642,20 +577,10 @@ class MainActivity : ComponentActivity() {
                 return false
             }
             is StationaryTftTestResult.Succeeded -> {
-                val latestTelemetry = container.bikeConnection.latestReading.value
-                if (latestTelemetry == null) {
-                    viewModel.showMessage("TFT test result discarded because stationary telemetry was unavailable")
-                    return false
-                }
-                if (latestTelemetry.frame.speedKilometresPerHour > 0.5) {
-                    viewModel.showMessage("TFT test result discarded because the bike started moving")
-                    return false
-                }
                 val prompt = when (phase) {
                     StationaryTftPhase.Navigation ->
                         "While parked, did you see the maneuver, distance, test text, speed " +
                             "limit, and clear state on the TFT?"
-
                     StationaryTftPhase.Calls ->
                         "While parked, did you see TEST CALLER ring, answer, clear, then show " +
                             "again as an outgoing call? The number should read 9876543210 — " +
@@ -668,21 +593,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * The one automatic connection attempt an app launch is allowed.
-     *
-     * Every precondition is checked before the one-shot gate is consumed, and
-     * [shouldAutoConnectOnLaunch] additionally refuses once the connection's own retry
-     * budget is spent — so relaunching the app cannot be used to hand the stack a fresh one.
-     */
-    private fun maybeAutoConnect() {
+    private suspend fun maybeAutoConnect() {
+        appContainer.awaitStartupLoaded()
         val settings = appContainer.appSettings.settings.value
         if (!settings.onboardingComplete) return
         if (!nearbyDeviceAccessGranted) return
         val bike = appContainer.bikeCompanionManager.state.value.bike ?: return
         if (!shouldAutoConnectOnLaunch(viewModel.connectionState.value)) return
-        // Only burn the one-shot gate once every precondition is satisfied; otherwise
-        // a cold start with missing permissions would permanently disable auto-connect.
         if (!viewModel.consumeAutoConnectAttempt()) return
         if (!BikeConnectionService.reconnect(
                 this,
@@ -722,3 +639,8 @@ class MainActivity : ComponentActivity() {
         )
     }
 }
+
+private fun BikeConnectionState.hasActiveSession(): Boolean =
+    this is BikeConnectionState.Connecting ||
+        this is BikeConnectionState.Authenticating ||
+        this is BikeConnectionState.Connected

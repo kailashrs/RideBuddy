@@ -57,9 +57,8 @@ import com.google.maps.android.compose.MapUiSettings
 import com.google.maps.android.compose.Marker
 import com.google.maps.android.compose.Polyline
 import com.google.maps.android.compose.rememberCameraPositionState
-import com.google.maps.android.compose.rememberMarkerState
+import com.google.maps.android.compose.rememberUpdatedMarkerState
 import com.spaceboy.ridebuddy.R
-import com.spaceboy.ridebuddy.appContainer
 import kotlinx.coroutines.launch
 
 /** One or more recorded routes, each as latitude and longitude pairs, drawn as separate lines. */
@@ -76,12 +75,13 @@ internal fun RouteCard(
     fullMapTitle: String,
     finishLabel: String,
     mapDescription: String,
+    mapReady: Boolean? = false,
     onOpenParking: (() -> Unit)? = null,
 ) {
     var exploring by rememberSaveable { mutableStateOf(false) }
     OutlinedCard(Modifier.fillMaxWidth()) {
         if (!exploring) {
-            RecordedRouteMap(routes, finishLabel, mapDescription, Modifier.fillMaxWidth().height(220.dp), interactive = false)
+            RecordedRouteMap(routes, finishLabel, mapDescription, Modifier.fillMaxWidth().height(220.dp), interactive = false, mapReady = mapReady)
         }
         // An even pair across the card's width, so neither action reads as an afterthought.
         Row(
@@ -117,7 +117,7 @@ internal fun RouteCard(
                     )
                 },
             ) { padding ->
-                RecordedRouteMap(routes, finishLabel, mapDescription, Modifier.fillMaxSize().padding(padding), interactive = true)
+                RecordedRouteMap(routes, finishLabel, mapDescription, Modifier.fillMaxSize().padding(padding), interactive = true, mapReady = mapReady)
             }
         }
     }
@@ -131,16 +131,16 @@ private fun RecordedRouteMap(
     description: String,
     modifier: Modifier,
     interactive: Boolean,
+    mapReady: Boolean?,
 ) {
     val context = LocalContext.current
-    var initialized by remember(context) { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(context) {
-        // The Activity can be restored directly after process death; wait for the key load.
-        val key = context.appContainer.navigationApiKey
-        key.awaitLoaded()
-        initialized = key.isApplied && runCatching {
-            MapsInitializer.initialize(context.applicationContext) == 0
-        }.getOrDefault(false)
+    var initialized by remember(context, mapReady) { mutableStateOf<Boolean?>(if (mapReady == true) null else mapReady) }
+    LaunchedEffect(context, mapReady) {
+        if (mapReady == true) {
+            initialized = runCatching {
+                MapsInitializer.initialize(context.applicationContext) == 0
+            }.getOrDefault(false)
+        }
     }
     if (initialized != true) {
         Box(modifier, contentAlignment = Alignment.Center) {
@@ -183,10 +183,8 @@ private fun RecordedRouteMap(
             onMapLoaded = { loaded = true; fitRoute() },
         ) {
             lines.forEach { Polyline(points = it, color = routeColor, width = 7f) }
-            @Suppress("DEPRECATION")
-            Marker(state = rememberMarkerState(position = lines.first().first()), title = "Start")
-            @Suppress("DEPRECATION")
-            Marker(state = rememberMarkerState(position = lines.last().last()), title = finishLabel)
+            Marker(state = rememberUpdatedMarkerState(position = lines.first().first()), title = "Start")
+            Marker(state = rememberUpdatedMarkerState(position = lines.last().last()), title = finishLabel)
         }
         if (interactive) {
             Button(

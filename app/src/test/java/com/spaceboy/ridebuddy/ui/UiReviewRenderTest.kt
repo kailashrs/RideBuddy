@@ -24,9 +24,10 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performScrollToNode
 import com.spaceboy.ridebuddy.MainUiState
 import com.spaceboy.ridebuddy.core.navigation.NavigationKeyUiState
-import com.spaceboy.ridebuddy.RideDetailContent
-import com.spaceboy.ridebuddy.RideDetailUiData
 import com.spaceboy.ridebuddy.TopLevelDestination
+import com.spaceboy.ridebuddy.ui.screens.RideDetailContent
+import com.spaceboy.ridebuddy.ui.screens.RideDetailUiData
+import androidx.navigation3.runtime.rememberNavBackStack
 import com.spaceboy.ridebuddy.core.navigation.GuidanceState
 import com.spaceboy.ridebuddy.data.DistanceUnits
 import com.spaceboy.ridebuddy.data.ThemeMode
@@ -62,9 +63,14 @@ class UiReviewRenderTest {
         }
     }
 
-    private fun shell(ui: MainUiState, state: (MainUiState) -> MainScreenState = { AppUiFixture.state(it) }): @Composable () -> Unit = {
+    private fun shell(
+        ui: MainUiState,
+        initialRoute: AppRoute = AppRoute.Live,
+        state: (MainUiState) -> MainScreenState = { AppUiFixture.state(it) },
+    ): @Composable () -> Unit = {
         val actions = AppUiFixture.actions()
-        MainScreen(ui, actions) { modifier -> MainScreenContent(modifier, state(ui), actions) }
+        val backStack = rememberNavBackStack(initialRoute)
+        MainScreen(ui, actions, backStack = backStack) { route, modifier -> MainScreenContent(route, modifier, state(ui), actions) }
     }
 
     private fun both(name: String, content: @Composable () -> Unit, capture: () -> Unit = { shot(name) }) {
@@ -102,7 +108,7 @@ class UiReviewRenderTest {
     @Test fun topLevelDestinations() {
         start()
         TopLevelDestination.entries.forEach { destination ->
-            both("top-${destination.name.lowercase()}", shell(configured.copy(selectedDestination = destination)))
+            both("top-${destination.name.lowercase()}", shell(configured, destination.toAppRoute()))
         }
     }
 
@@ -166,13 +172,13 @@ class UiReviewRenderTest {
 
     @Test fun overlaysAndEmpty() {
         start()
-        both("navigation-settings", shell(configured.copy(isNavigationSettingsOpen = true)))
-        both("navigation-settings-empty", shell(MainUiState(isNavigationSettingsOpen = true)))
-        both("diagnostics", shell(configured.copy(isDiagnosticsOpen = true)))
-        both("history-empty", shell(configured.copy(selectedDestination = TopLevelDestination.History)) {
+        both("navigation-settings", shell(configured, AppRoute.NavigationSettings))
+        both("navigation-settings-empty", shell(MainUiState(), AppRoute.NavigationSettings))
+        both("diagnostics", shell(configured, AppRoute.Diagnostics))
+        both("history-empty", shell(configured, AppRoute.History) {
             AppUiFixture.state(it).copy(rides = emptyList())
         })
-        both("insights-empty", shell(configured.copy(selectedDestination = TopLevelDestination.Insights)) {
+        both("insights-empty", shell(configured, AppRoute.Insights) {
             AppUiFixture.state(it).copy(insights = com.spaceboy.ridebuddy.data.RideInsights())
         })
     }
@@ -223,7 +229,7 @@ class UiReviewRenderTest {
 
     @Test fun settingsDialogs() {
         start()
-        val settings = shell(configured.copy(selectedDestination = TopLevelDestination.Settings))
+        val settings = shell(configured, AppRoute.Settings)
         listOf("Theme" to "dialog-theme", "Keep detailed ride data" to "dialog-retention",
             "About" to "dialog-about", "Test the bike's display" to "dialog-display-test",
             "Captured packets" to "dialog-captured-packets").forEach { (row, name) ->
@@ -255,18 +261,24 @@ class UiDeviceRenderTest {
     @get:Rule val compose = createComposeRule()
 
     @Test fun topLevelDestinationsAtDeviceSize() {
-        var ui by mutableStateOf(MainUiState(navigationKey = NavigationKeyUiState(isConfigured = true, maskedKey = "•••• 1234")))
+        val ui = MainUiState(navigationKey = NavigationKeyUiState(isConfigured = true, maskedKey = "•••• 1234"))
         var night by mutableStateOf(false)
+        var currentRoute by mutableStateOf<AppRoute>(AppRoute.Live)
         compose.setContent {
             Rs457Theme(themeMode = if (night) ThemeMode.Dark else ThemeMode.Light, dynamicColor = false) {
-                val actions = AppUiFixture.actions { ui = ui.copy(selectedDestination = it) }
-                MainScreen(ui, actions) { modifier -> MainScreenContent(modifier, AppUiFixture.state(ui), actions) }
+                val actions = AppUiFixture.actions()
+                val backStack = rememberNavBackStack(AppRoute.Live)
+                androidx.compose.runtime.LaunchedEffect(currentRoute) {
+                    backStack.clear()
+                    backStack.add(currentRoute)
+                }
+                MainScreen(ui, actions, backStack = backStack) { route, modifier -> MainScreenContent(route, modifier, AppUiFixture.state(ui), actions) }
             }
         }
         for (dark in listOf(false, true)) {
             compose.runOnIdle { night = dark }
             TopLevelDestination.entries.forEach { destination ->
-                compose.runOnIdle { ui = ui.copy(selectedDestination = destination) }
+                compose.runOnIdle { currentRoute = destination.toAppRoute() }
                 compose.waitForIdle()
                 val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
                 val file = File(File("build/outputs/review").apply { mkdirs() }, "device-${destination.name.lowercase()}-${if (dark) "dark" else "light"}.png")

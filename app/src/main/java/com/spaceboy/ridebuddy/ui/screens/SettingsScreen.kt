@@ -97,7 +97,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val settings = state.settings
-    val settingsActions = actions.settingsActions
+    val updateSettings = actions.onUpdateSettings
     val context = LocalContext.current
     val locale = LocalConfiguration.current.locales[0]
     val speed = remember(settings.distanceUnits, locale) { SpeedFormat(settings.distanceUnits, locale) }
@@ -204,32 +204,38 @@ fun SettingsScreen(
                 onClick = actions.onOpenNavigationSettings,
             )
             SettingsSwitchRow("Voice guidance", "Speak instructions on the phone", settings.voiceGuidance,
-                icon = Icons.Outlined.RecordVoiceOver, onCheckedChange = actions.onVoiceGuidanceChanged)
+                icon = Icons.Outlined.RecordVoiceOver,
+                onCheckedChange = { enabled -> updateSettings { it.copy(voiceGuidance = enabled) } })
             SettingsSwitchRow("Avoid tolls", null, settings.avoidTolls,
-                icon = Icons.Outlined.Toll, onCheckedChange = actions.onAvoidTollsChanged)
+                icon = Icons.Outlined.Toll,
+                onCheckedChange = { enabled -> updateSettings { it.copy(avoidTolls = enabled) } })
             SettingsSwitchRow("Avoid highways", null, settings.avoidHighways,
-                icon = Icons.AutoMirrored.Outlined.AltRoute, onCheckedChange = actions.onAvoidHighwaysChanged)
+                icon = Icons.AutoMirrored.Outlined.AltRoute,
+                onCheckedChange = { enabled -> updateSettings { it.copy(avoidHighways = enabled) } })
             SettingsSwitchRow("Avoid ferries", null, settings.avoidFerries,
-                icon = Icons.Outlined.DirectionsBoat, onCheckedChange = actions.onAvoidFerriesChanged)
+                icon = Icons.Outlined.DirectionsBoat,
+                onCheckedChange = { enabled -> updateSettings { it.copy(avoidFerries = enabled) } })
             SettingsSwitchRow("Start shared routes right away", "Skip the route preview when the bike is connected",
                 settings.autoStartSharedDestinations, icon = Icons.Outlined.Directions,
-                onCheckedChange = actions.onAutoStartSharedChanged)
+                onCheckedChange = { enabled -> updateSettings { it.copy(autoStartSharedDestinations = enabled) } })
         }
         section("Motorcycle display") {
             SettingsSwitchRow("Directions on the bike", "Show turns and distances on the display",
                 settings.tftNavigationOutputEnabled, icon = Icons.Outlined.Tv,
-                onCheckedChange = settingsActions.onTftNavigationOutputChanged)
+                onCheckedChange = { enabled -> updateSettings { it.copy(tftNavigationOutputEnabled = enabled) } })
             SettingsPickerRow("Direction text", TftTextMode.entries, settings.tftTextMode,
                 icon = Icons.Outlined.TextFields, choiceLabel = { if (it == TftTextMode.Full) "Full" else "Compact" },
-                onSelected = settingsActions.onTftTextModeChanged)
+                onSelected = { mode -> updateSettings { it.copy(tftTextMode = mode) } })
             SettingsSwitchRow("Caller display", "Show incoming calls on the bike", settings.callerDisplay,
-                icon = Icons.Outlined.ContactPage, onCheckedChange = settingsActions.onCallerDisplayChanged)
+                icon = Icons.Outlined.ContactPage, onCheckedChange = actions.onCallerDisplayChanged)
             SettingsSwitchRow("Handlebar call controls", "Answer or decline calls from the handlebar",
-                settings.tftCallControls, icon = Icons.Outlined.Call, onCheckedChange = settingsActions.onTftCallControlsChanged)
+                settings.tftCallControls, icon = Icons.Outlined.Call,
+                onCheckedChange = { enabled -> updateSettings { it.copy(tftCallControls = enabled) } })
         }
         section("Riding alerts") {
             SettingsSwitchRow("Overspeed", "Alert above ${speed.label(settings.overspeedThresholdKph.toDouble())}",
-                settings.overspeedAlerts, icon = Icons.Outlined.Speed, onCheckedChange = settingsActions.onOverspeedAlertsChanged)
+                settings.overspeedAlerts, icon = Icons.Outlined.Speed,
+                onCheckedChange = { enabled -> updateSettings { it.copy(overspeedAlerts = enabled) } })
             if (settings.overspeedAlerts) {
                 SettingsSliderRow(
                     title = "Overspeed limit",
@@ -237,10 +243,14 @@ fun SettingsScreen(
                     value = speed.display(settings.overspeedThresholdKph.toDouble()),
                     range = speed.display(40.0)..speed.display(200.0),
                     steps = 15,
-                ) { settingsActions.onOverspeedThresholdChanged(speed.stored(it).roundToInt()) }
+                ) { value ->
+                    val kph = speed.stored(value).roundToInt().coerceIn(40, 250)
+                    updateSettings { it.copy(overspeedThresholdKph = kph) }
+                }
             }
             SettingsSwitchRow("High RPM", "Alert above ${settings.rpmThreshold} rpm", settings.rpmAlerts,
-                icon = Icons.Outlined.Tune, onCheckedChange = settingsActions.onRpmAlertsChanged)
+                icon = Icons.Outlined.Tune,
+                onCheckedChange = { enabled -> updateSettings { it.copy(rpmAlerts = enabled) } })
             if (settings.rpmAlerts) {
                 SettingsSliderRow(
                     title = "RPM limit",
@@ -248,14 +258,20 @@ fun SettingsScreen(
                     value = settings.rpmThreshold.toFloat(),
                     range = 3_000f..12_000f,
                     steps = 17,
-                ) { settingsActions.onRpmThresholdChanged(it.roundToInt()) }
+                ) { value ->
+                    val rpm = value.roundToInt().coerceIn(3_000, 15_000)
+                    updateSettings { it.copy(rpmThreshold = rpm) }
+                }
             }
             SettingsSwitchRow("Hard acceleration", null, settings.accelerationAlerts,
-                icon = Icons.AutoMirrored.Outlined.TrendingUp, onCheckedChange = settingsActions.onAccelerationAlertsChanged)
+                icon = Icons.AutoMirrored.Outlined.TrendingUp,
+                onCheckedChange = { enabled -> updateSettings { it.copy(accelerationAlerts = enabled) } })
             SettingsSwitchRow("Hard braking", null, settings.brakingAlerts,
-                icon = Icons.Outlined.ReportProblem, onCheckedChange = settingsActions.onBrakingAlertsChanged)
+                icon = Icons.Outlined.ReportProblem,
+                onCheckedChange = { enabled -> updateSettings { it.copy(brakingAlerts = enabled) } })
             SettingsSwitchRow("Weather", "Rain, storm and strong wind warnings. Data by Open-Meteo.com",
-                settings.weatherAlerts, icon = Icons.Outlined.Cloud, onCheckedChange = settingsActions.onWeatherAlertsChanged)
+                settings.weatherAlerts, icon = Icons.Outlined.Cloud,
+                onCheckedChange = { enabled -> updateSettings { it.copy(weatherAlerts = enabled) } })
             if (settings.weatherAlerts) {
                 TextButton(
                     onClick = {
@@ -266,7 +282,8 @@ fun SettingsScreen(
                 ) { Text("About Open-Meteo") }
             }
             SettingsSwitchRow("Road disruptions & cameras", "Incidents and cameras on the map, and route warnings on the bike",
-                settings.hazardAlerts, icon = Icons.Outlined.CameraAlt, onCheckedChange = settingsActions.onHazardAlertsChanged)
+                settings.hazardAlerts, icon = Icons.Outlined.CameraAlt,
+                onCheckedChange = { enabled -> updateSettings { it.copy(hazardAlerts = enabled) } })
         }
         section("Ride recording") {
             SettingsSliderRow(
@@ -276,7 +293,10 @@ fun SettingsScreen(
                 range = speed.display(1.0)..speed.display(15.0),
                 steps = 13,
                 icon = Icons.Outlined.Speed,
-            ) { settingsActions.onRideStartSpeedChanged(speed.stored(it).coerceAtLeast(settings.rideStopSpeedKph + 0.5)) }
+            ) { value ->
+                val startKph = speed.stored(value).coerceAtLeast(settings.rideStopSpeedKph + 0.5).coerceIn(1.0, 15.0)
+                updateSettings { it.copy(rideStartSpeedKph = startKph) }
+            }
             SettingsSliderRow(
                 title = "Stop recording below",
                 valueLabel = { speed.label(speed.stored(it)) },
@@ -284,7 +304,10 @@ fun SettingsScreen(
                 range = speed.display(0.0)..speed.display(10.0),
                 steps = 9,
                 icon = Icons.Outlined.Timer,
-            ) { settingsActions.onRideStopSpeedChanged(speed.stored(it).coerceAtMost(settings.rideStartSpeedKph - 0.5)) }
+            ) { value ->
+                val stopKph = speed.stored(value).coerceAtMost(settings.rideStartSpeedKph - 0.5).coerceIn(0.0, 10.0)
+                updateSettings { it.copy(rideStopSpeedKph = stopKph) }
+            }
             SettingsSliderRow(
                 title = "End ride after parking for",
                 valueLabel = { formatSeconds(it.roundToInt()) },
@@ -292,7 +315,10 @@ fun SettingsScreen(
                 range = 30f..300f,
                 steps = 8,
                 icon = Icons.Outlined.Schedule,
-            ) { settingsActions.onRideStopDelayChanged(it.roundToInt()) }
+            ) { value ->
+                val seconds = value.roundToInt().coerceIn(10, 600)
+                updateSettings { it.copy(rideStopDelaySeconds = seconds) }
+            }
             SettingsRow(
                 title = "Background location",
                 supportingText = if (state.backgroundLocationGranted) "Allowed all the time" else "Needed to map rides with the screen off",
@@ -303,7 +329,7 @@ fun SettingsScreen(
         section("Ride data") {
             SettingsPickerRow("Keep detailed ride data", SampleRetention.entries, settings.sampleRetention,
                 icon = Icons.Outlined.Storage, choiceLabel = SampleRetention::label,
-                onSelected = settingsActions.onSampleRetentionChanged)
+                onSelected = { retention -> updateSettings { it.copy(sampleRetention = retention) } })
             SettingsRow("Export all rides", "A CSV summary of every saved ride",
                 icon = Icons.Outlined.FileDownload, enabled = state.rides.isNotEmpty(), onClick = actions.onExportRideHistory)
             SettingsRow("Delete all rides", "${state.rides.size} ${if (state.rides.size == 1) "ride" else "rides"} on this phone",
@@ -317,19 +343,22 @@ fun SettingsScreen(
         section("App") {
             SettingsSwitchRow("Use miles", "Distances and speeds in imperial units",
                 settings.distanceUnits == DistanceUnits.Imperial, icon = Icons.Outlined.Straighten) { imperial ->
-                actions.onDistanceUnitsChanged(if (imperial) DistanceUnits.Imperial else DistanceUnits.Metric)
+                updateSettings { it.copy(distanceUnits = if (imperial) DistanceUnits.Imperial else DistanceUnits.Metric) }
             }
             SettingsPickerRow("Theme", ThemeMode.entries, settings.themeMode, icon = Icons.Outlined.Palette,
                 choiceLabel = { if (it == ThemeMode.System) "System default" else it.name },
-                onSelected = settingsActions.onThemeModeChanged)
+                onSelected = { mode -> updateSettings { it.copy(themeMode = mode) } })
             SettingsSwitchRow("Dynamic color", "Match your wallpaper's colors", settings.dynamicColor,
-                icon = Icons.Outlined.ColorLens, onCheckedChange = settingsActions.onDynamicColorChanged)
+                icon = Icons.Outlined.ColorLens,
+                onCheckedChange = { enabled -> updateSettings { it.copy(dynamicColor = enabled) } })
             SettingsSwitchRow("High contrast", null, settings.highContrast,
-                icon = Icons.Outlined.Contrast, onCheckedChange = settingsActions.onHighContrastChanged)
+                icon = Icons.Outlined.Contrast,
+                onCheckedChange = { enabled -> updateSettings { it.copy(highContrast = enabled) } })
             SettingsRow("Battery use", if (unrestrictedBattery) "Unrestricted" else "Optimized — may delay reconnecting",
                 icon = Icons.Outlined.BatteryAlert, onClick = actions.onOpenAppPermissions)
             SettingsRow("App permissions", null, icon = Icons.Outlined.Security, onClick = actions.onOpenAppPermissions)
-            SettingsRow("Run setup again", null, icon = Icons.Outlined.RestartAlt, onClick = actions.onResetOnboarding)
+            SettingsRow("Run setup again", null, icon = Icons.Outlined.RestartAlt,
+                onClick = { updateSettings { it.copy(onboardingComplete = false) } })
             SettingsRow("About", "Version ${BuildConfig.VERSION_NAME}", icon = Icons.Outlined.Info,
                 onClick = { dialog = SettingsDialog.About })
         }
@@ -341,7 +370,7 @@ fun SettingsScreen(
                 icon = Icons.Outlined.Tv, onClick = { dialog = SettingsDialog.DisplayTest })
             SettingsSwitchRow("Capture Bluetooth traffic", "Raw packets in memory; may include names and message text",
                 state.settings.bleCaptureEnabled, icon = Icons.Outlined.BugReport,
-                onCheckedChange = settingsActions.onBleCaptureEnabledChanged)
+                onCheckedChange = { enabled -> updateSettings { it.copy(bleCaptureEnabled = enabled) } })
             SettingsRow(
                 "Captured packets",
                 when {

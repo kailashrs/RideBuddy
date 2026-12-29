@@ -1,7 +1,5 @@
 package com.spaceboy.ridebuddy
 
-import com.spaceboy.ridebuddy.core.navigation.NavigationKeyUiState
-
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -9,27 +7,28 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.spaceboy.ridebuddy.core.navigation.NavigationDestination
-import com.spaceboy.ridebuddy.data.DestinationRepository
-import com.spaceboy.ridebuddy.data.TripRepository
 import com.spaceboy.ridebuddy.ble.BleCaptureRecorder
+import com.spaceboy.ridebuddy.core.companion.BikeAssociationState
+import com.spaceboy.ridebuddy.core.companion.BikeCompanionManager
 import com.spaceboy.ridebuddy.core.navigation.NavigationApiKey
 import com.spaceboy.ridebuddy.core.navigation.NavigationController
+import com.spaceboy.ridebuddy.core.navigation.NavigationKeyUiState
+import com.spaceboy.ridebuddy.data.AppSettings
+import com.spaceboy.ridebuddy.data.AppSettingsRepository
+import com.spaceboy.ridebuddy.data.DestinationRepository
 import com.spaceboy.ridebuddy.data.InsightPeriod
 import com.spaceboy.ridebuddy.data.InsightsCalculator
 import com.spaceboy.ridebuddy.data.LiveRideMetrics
 import com.spaceboy.ridebuddy.data.RideInsights
-import com.spaceboy.ridebuddy.data.AppSettingsRepository
-import com.spaceboy.ridebuddy.data.DistanceUnits
-import com.spaceboy.ridebuddy.data.ThemeMode
-import com.spaceboy.ridebuddy.data.SampleRetention
-import com.spaceboy.ridebuddy.data.TftTextMode
 import com.spaceboy.ridebuddy.data.RideRecorder
 import com.spaceboy.ridebuddy.data.RideRepository
+import com.spaceboy.ridebuddy.data.TripRepository
 import com.spaceboy.ridebuddy.data.calculateLiveRideMetrics
 import com.spaceboy.ridebuddy.data.nextAccelerationG
-import com.spaceboy.ridebuddy.domain.TelemetryFrame
 import com.spaceboy.ridebuddy.domain.BikeConnection
+import com.spaceboy.ridebuddy.domain.TelemetryFrame
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -44,41 +43,28 @@ import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 
 /**
- * State holder for the main screen and its settings.
- *
- * Mostly a routing layer: connection state, telemetry, rides and settings are exposed
- * straight from the repositories that own them, and the derived flows below are the only
- * work done here. Everything mutable lives in one [MainUiState], updated atomically.
- *
- * Two things do belong to this class. The shared-destination flow, which has to survive
- * process death and so is mirrored into saved state; and the parked display test's
- * confirmation prompt, which needs a suspending question the rider answers mid-sequence.
- *
- * Dependencies are constructor-injected rather than reached through the container, so the
- * view model can be exercised directly; [factory] does the wiring for the real app.
+ * State holder for the main screen, settings, and in-app detail routes.
  */
 class MainViewModel internal constructor(
     savedStateHandle: SavedStateHandle,
     private val navigationApiKey: NavigationApiKey,
     private val bikeConnection: BikeConnection,
     private val bleCaptureRecorder: BleCaptureRecorder,
-    private val rideRecorder: RideRecorder,
-    private val rideRepository: RideRepository,
+    internal val rideRecorder: RideRecorder,
+    internal val rideRepository: RideRepository,
     navigationController: NavigationController,
     private val appSettings: AppSettingsRepository,
     private val destinationRepository: DestinationRepository,
-    private val tripRepository: TripRepository,
+    internal val tripRepository: TripRepository,
+    bikeCompanionManager: BikeCompanionManager,
 ) : ViewModel() {
     private val sharedDestinationStateStore = SharedDestinationStateStore(savedStateHandle)
     private val restoredSharedDestinationState = sharedDestinationStateStore.restore()
     private val sharedDestinationRequestIds = AtomicLong(
         restoredSharedDestinationState.pendingShare?.requestId ?: 0L,
     )
-    private val navigationStartAttemptIds = AtomicLong()
     private val autoConnectAttempted = AtomicBoolean(false)
     private val mutableUiState = MutableStateFlow(
         restoredSharedDestinationState.copy(
@@ -88,6 +74,7 @@ class MainViewModel internal constructor(
 
     val uiState: StateFlow<MainUiState> = mutableUiState.asStateFlow()
     val connectionState = bikeConnection.connectionState
+    val bikeAssociation: StateFlow<BikeAssociationState> = bikeCompanionManager.state
     val telemetry: StateFlow<TelemetryFrame?> = bikeConnection.latestReading
         .map { it?.frame }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -96,8 +83,6 @@ class MainViewModel internal constructor(
     val bleCapture = bleCaptureRecorder.state
     val activeRide = rideRecorder.activeRide
     val liveRideSamples = rideRecorder.liveSamples
-    // Derived flows are computed off the main thread and shared with a stop timeout, so a
-    // configuration change does not discard and immediately recompute them.
     val liveRideMetrics: StateFlow<LiveRideMetrics> = liveRideSamples
         .map(::calculateLiveRideMetrics)
         .flowOn(Dispatchers.Default)
@@ -109,6 +94,7 @@ class MainViewModel internal constructor(
     val rides = rideRepository.rides
     val guidance = navigationController.guidance
     val settings = appSettings.settings
+    val settingsLoaded: StateFlow<Boolean> = appSettings.loaded
     private val insightPeriod = MutableStateFlow(InsightPeriod.ThisMonth)
     val selectedInsightPeriod: StateFlow<InsightPeriod> = insightPeriod.asStateFlow()
     val insights: StateFlow<RideInsights> = combine(rides, insightPeriod) { currentRides, period ->
@@ -122,44 +108,14 @@ class MainViewModel internal constructor(
         }
     }
 
-    fun selectDestination(destination: TopLevelDestination) {
+    fun setNavigationStarting(requestId: Long, starting: Boolean) {
         mutableUiState.update { state ->
-            state.copy(
-                selectedDestination = destination,
-                isNavigationSettingsOpen = false,
-                isDiagnosticsOpen = false,
-            )
+            if (state.pendingShare?.requestId == requestId) state.copy(isNavigationStarting = starting) else state
         }
     }
 
-    fun openNavigationSettings() {
-        mutableUiState.update { it.copy(isNavigationSettingsOpen = true) }
-    }
-
-    fun closeNavigationSettings() {
-        mutableUiState.update { it.copy(isNavigationSettingsOpen = false) }
-    }
-
-    fun openDiagnostics() {
-        mutableUiState.update { it.copy(isDiagnosticsOpen = true, isNavigationSettingsOpen = false) }
-    }
-
-    fun closeDiagnostics() {
-        mutableUiState.update { it.copy(isDiagnosticsOpen = false) }
-    }
-
-    /**
-     * Marks a navigation start in flight and returns its id, which the caller passes back to
-     * [finishNavigationStart]. The id is what makes a superseded start's completion a no-op.
-     */
-    fun beginNavigationStart(): Long {
-        val attemptId = navigationStartAttemptIds.incrementAndGet()
-        mutableUiState.update { it.withNavigationStartAttempt(attemptId) }
-        return attemptId
-    }
-
-    fun finishNavigationStart(attemptId: Long) {
-        mutableUiState.update { it.withFinishedNavigationStartAttempt(attemptId) }
+    fun cancelPendingShare() {
+        updateSharedDestinationState { it.copy(pendingShare = null, isNavigationStarting = false) }
     }
 
     fun saveNavigationApiKey(value: String) = navigationKeyOperation { navigationApiKey.save(value) }
@@ -196,42 +152,10 @@ class MainViewModel internal constructor(
         }
     }
 
-    fun setDistanceUnits(value: DistanceUnits) = appSettings.update { it.copy(distanceUnits = value) }
-    fun setVoiceGuidance(value: Boolean) = appSettings.update { it.copy(voiceGuidance = value) }
-    fun setAvoidTolls(value: Boolean) = appSettings.update { it.copy(avoidTolls = value) }
-    fun setAvoidHighways(value: Boolean) = appSettings.update { it.copy(avoidHighways = value) }
-    fun setAvoidFerries(value: Boolean) = appSettings.update { it.copy(avoidFerries = value) }
-    fun setAutoStartSharedDestinations(value: Boolean) = appSettings.update { it.copy(autoStartSharedDestinations = value) }
-    fun setCallerDisplay(value: Boolean) = appSettings.update { it.copy(callerDisplay = value) }
-    fun setTftCallControls(value: Boolean) = appSettings.update { it.copy(tftCallControls = value) }
-    fun setTftNavigationOutput(value: Boolean) = appSettings.update { it.copy(tftNavigationOutputEnabled = value) }
-    fun setBleCaptureEnabled(value: Boolean) = appSettings.update { it.copy(bleCaptureEnabled = value) }
-    fun setPersistConnectionDiagnostics(value: Boolean) =
-        appSettings.update { it.copy(persistConnectionDiagnostics = value) }
-    fun completeOnboarding() = appSettings.update { it.copy(onboardingComplete = true) }
-    fun resetOnboarding() = appSettings.update { it.copy(onboardingComplete = false) }
-    fun setRideStartSpeed(value: Double) = appSettings.update { it.copy(rideStartSpeedKph = value.coerceIn(1.0, 15.0)) }
-    fun setRideStopSpeed(value: Double) = appSettings.update { it.copy(rideStopSpeedKph = value.coerceIn(0.0, 10.0)) }
-    fun setRideStopDelay(value: Int) = appSettings.update { it.copy(rideStopDelaySeconds = value.coerceIn(10, 600)) }
-    fun setOverspeedAlerts(value: Boolean) = appSettings.update { it.copy(overspeedAlerts = value) }
-    fun setOverspeedThreshold(value: Int) = appSettings.update { it.copy(overspeedThresholdKph = value.coerceIn(40, 250)) }
-    fun setRpmAlerts(value: Boolean) = appSettings.update { it.copy(rpmAlerts = value) }
-    fun setRpmThreshold(value: Int) = appSettings.update { it.copy(rpmThreshold = value.coerceIn(3_000, 15_000)) }
-    fun setAccelerationAlerts(value: Boolean) = appSettings.update { it.copy(accelerationAlerts = value) }
-    fun setBrakingAlerts(value: Boolean) = appSettings.update { it.copy(brakingAlerts = value) }
-    fun setWeatherAlerts(value: Boolean) = appSettings.update { it.copy(weatherAlerts = value) }
-    fun setHazardAlerts(value: Boolean) = appSettings.update { it.copy(hazardAlerts = value) }
-    fun setTftTextMode(value: TftTextMode) = appSettings.update { it.copy(tftTextMode = value) }
-    fun setSampleRetention(value: SampleRetention) = appSettings.update { it.copy(sampleRetention = value) }
-    fun setThemeMode(value: ThemeMode) = appSettings.update { it.copy(themeMode = value) }
-    fun setDynamicColor(value: Boolean) = appSettings.update { it.copy(dynamicColor = value) }
-    fun setHighContrast(value: Boolean) = appSettings.update { it.copy(highContrast = value) }
+    fun updateSettings(transform: (AppSettings) -> AppSettings) = appSettings.update(transform)
+
     fun clearBleCapture() = bleCaptureRecorder.clear()
 
-    /**
-     * Applies a shared-destination change and mirrors it into saved state, so a share that
-     * arrives while the app is backgrounded survives the process being killed.
-     */
     private fun updateSharedDestinationState(transform: (MainUiState) -> MainUiState) {
         mutableUiState.update(transform)
         sharedDestinationStateStore.persist(mutableUiState.value)
@@ -261,10 +185,6 @@ class MainViewModel internal constructor(
     }
 
     val destinations = destinationRepository.destinations
-
-    fun saveDestination(destination: NavigationDestination, name: String) {
-        viewModelScope.launch { destinationRepository.save(destination, name) }
-    }
 
     fun renameDestination(id: Long, name: String) {
         viewModelScope.launch { destinationRepository.rename(id, name) }
@@ -301,13 +221,6 @@ class MainViewModel internal constructor(
 
     private var pendingTftConfirmation: CompletableDeferred<Boolean>? = null
 
-    /**
-     * Asks the rider what the cluster showed and suspends until they answer.
-     *
-     * Suspending is the point: the caller runs one phase, asks about it while it is still on the
-     * screen, and only then starts the next. Dismissing counts as "no", so a stray tap outside
-     * the dialog cannot report a surface as good.
-     */
     suspend fun awaitTftTestConfirmation(message: String): Boolean {
         val pending = CompletableDeferred<Boolean>()
         pendingTftConfirmation?.complete(false)
@@ -321,7 +234,6 @@ class MainViewModel internal constructor(
         }
     }
 
-    /** The rider answered the display prompt; resumes the suspended test sequence. */
     fun resolveTftTestConfirmation(displayLooksCorrect: Boolean) {
         val pending = pendingTftConfirmation
         pendingTftConfirmation = null
@@ -330,7 +242,6 @@ class MainViewModel internal constructor(
     }
 
     companion object {
-        /** Wires the view model to the process-wide container. */
         fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 MainViewModel(
@@ -344,6 +255,7 @@ class MainViewModel internal constructor(
                     appSettings = container.appSettings,
                     destinationRepository = container.destinationRepository,
                     tripRepository = container.tripRepository,
+                    bikeCompanionManager = container.bikeCompanionManager,
                 )
             }
         }

@@ -178,6 +178,7 @@ internal fun TripDetailContent(
     modifier: Modifier = Modifier,
     /** One route per ride that has one; empty until loaded or when no ride was located. */
     routes: Routes = emptyList(),
+    mapReady: Boolean? = false,
 ) {
     if (rides.isEmpty()) {
         EmptyState(Icons.Outlined.Route, "No rides in this trip", "Edit the trip to add rides to it.", modifier)
@@ -201,6 +202,7 @@ internal fun TripDetailContent(
                     fullMapTitle = "Trip route",
                     finishLabel = "Finish",
                     mapDescription = "Map of every ride in this trip, with start and finish markers",
+                    mapReady = mapReady,
                 )
             }
         }

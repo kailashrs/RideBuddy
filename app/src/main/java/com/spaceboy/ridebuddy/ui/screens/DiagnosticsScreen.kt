@@ -55,7 +55,9 @@ fun DiagnosticsScreen(
             "Save recent connection activity across app restarts",
             state.settings.persistConnectionDiagnostics,
             icon = Icons.Outlined.History,
-            onCheckedChange = actions.settingsActions.onPersistConnectionDiagnosticsChanged,
+            onCheckedChange = { enabled ->
+                actions.onUpdateSettings { it.copy(persistConnectionDiagnostics = enabled) }
+            },
         )
         SettingsRow("Share connection report", "State, errors and recent events as text",
             icon = Icons.Outlined.IosShare, onClick = actions.onExportDiagnostics)

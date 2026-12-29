@@ -55,19 +55,11 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.RS457Companion"
-        android:usesCleartextTraffic="false">
+        android:networkSecurityConfig="@xml/network_security_config">
 
         <activity
             android:name=".NavigationActivity"
             android:configChanges="keyboardHidden|orientation|screenLayout|screenSize|uiMode"
-            android:exported="false" />
-
-        <activity
-            android:name=".RideDetailActivity"
-            android:exported="false" />
-
-        <activity
-            android:name=".TripDetailActivity"
             android:exported="false" />
 
         <service

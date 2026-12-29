@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
  */
 data class NavigationKeyUiState(
     val isConfigured: Boolean = false,
+    val isApplied: Boolean = false,
     val maskedKey: String? = null,
     val isLoading: Boolean = false,
     val isSaving: Boolean = false,
@@ -100,14 +101,14 @@ class NavigationApiKey(
     private fun apply(key: String): NavigationKeyUiState {
         val masked = mask(key)
         val current = appliedKey
-        if (current != null) return NavigationKeyUiState(true, masked, restartRequired = current != key)
+        if (current != null) return NavigationKeyUiState(true, isApplied = true, maskedKey = masked, restartRequired = current != key)
         return runCatching { applyToSdk(key) }.fold(
             onSuccess = {
                 appliedKey = key
-                NavigationKeyUiState(isConfigured = true, maskedKey = masked)
+                NavigationKeyUiState(isConfigured = true, isApplied = true, maskedKey = masked)
             },
             onFailure = { error ->
-                NavigationKeyUiState(maskedKey = masked, errorMessage = error.message ?: "Navigation SDK rejected the API key")
+                NavigationKeyUiState(isApplied = false, maskedKey = masked, errorMessage = error.message ?: "Navigation SDK rejected the API key")
             },
         )
     }

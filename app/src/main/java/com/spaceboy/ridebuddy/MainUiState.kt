@@ -1,8 +1,7 @@
 package com.spaceboy.ridebuddy
 
-import com.spaceboy.ridebuddy.core.navigation.NavigationKeyUiState
-
 import androidx.lifecycle.SavedStateHandle
+import com.spaceboy.ridebuddy.core.navigation.NavigationKeyUiState
 
 // A destination shared from Google Maps is the only way to name a new place, so a share is
 // always queued straight into the route preview. Whether the preview's Go is skipped is a
@@ -10,13 +9,9 @@ import androidx.lifecycle.SavedStateHandle
 
 /** Queues a shared destination for the route preview. */
 internal fun MainUiState.withPendingShare(share: PendingShare): MainUiState = copy(
-    selectedDestination = TopLevelDestination.Live,
-    isNavigationSettingsOpen = false,
-    isDiagnosticsOpen = false,
     pendingShare = share,
     failedShare = null,
     isNavigationStarting = false,
-    navigationStartAttemptId = null,
 )
 
 /**
@@ -25,7 +20,7 @@ internal fun MainUiState.withPendingShare(share: PendingShare): MainUiState = co
  */
 internal fun MainUiState.withCompletedShare(requestId: Long): MainUiState =
     if (pendingShare?.requestId == requestId) {
-        copy(pendingShare = null, isNavigationStarting = false, navigationStartAttemptId = null)
+        copy(pendingShare = null, isNavigationStarting = false)
     } else {
         this
     }
@@ -36,24 +31,8 @@ internal fun MainUiState.withCompletedShare(requestId: Long): MainUiState =
  */
 internal fun MainUiState.withFailedShare(requestId: Long, message: String): MainUiState {
     val share = pendingShare?.takeIf { it.requestId == requestId } ?: return this
-    return copy(pendingShare = null, failedShare = share.destination, transientMessage = message)
+    return copy(pendingShare = null, failedShare = share.destination, isNavigationStarting = false, transientMessage = message)
 }
-
-/**
- * Marks a navigation start in flight. The attempt id is what lets a slow start that has
- * since been superseded be ignored when it finally reports back.
- */
-internal fun MainUiState.withNavigationStartAttempt(attemptId: Long): MainUiState = copy(
-    isNavigationStarting = true,
-    navigationStartAttemptId = attemptId,
-)
-
-internal fun MainUiState.withFinishedNavigationStartAttempt(attemptId: Long): MainUiState =
-    if (navigationStartAttemptId == attemptId) {
-        copy(isNavigationStarting = false, navigationStartAttemptId = null)
-    } else {
-        this
-    }
 
 /**
  * Persists a pending share across process death.
@@ -94,16 +73,12 @@ internal fun String.normalizedDestinationInput(): String? = trim()
 
 /** Everything the main screen renders from, as one immutable value. */
 data class MainUiState(
-    val selectedDestination: TopLevelDestination = TopLevelDestination.Live,
-    val isNavigationSettingsOpen: Boolean = false,
-    val isDiagnosticsOpen: Boolean = false,
     val navigationKey: NavigationKeyUiState = NavigationKeyUiState(),
     val pendingShare: PendingShare? = null,
     /** A share that failed, kept so the snackbar reporting it can offer Retry. */
     val failedShare: String? = null,
     val transientMessage: String? = null,
     val isNavigationStarting: Boolean = false,
-    val navigationStartAttemptId: Long? = null,
     /** Body of the parked TFT-validation prompt, or null when nothing is awaiting confirmation. */
     val tftTestConfirmation: String? = null,
 )

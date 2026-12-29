@@ -1,7 +1,10 @@
 package com.spaceboy.ridebuddy.ui
 
 import com.spaceboy.ridebuddy.core.navigation.NavigationKeyUiState
+import com.spaceboy.ridebuddy.ui.screens.RideDetailContent
+import com.spaceboy.ridebuddy.ui.screens.RideDetailUiData
 import android.graphics.Bitmap
+import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
@@ -37,8 +40,9 @@ class DeviceScreenUiTest {
         val dark = mutableStateOf(false)
         compose.setContent {
             Rs457Theme(themeMode = if (dark.value) ThemeMode.Dark else ThemeMode.Light, dynamicColor = false) {
-                val actions = AppUiFixture.actions { ui.value = ui.value.copy(selectedDestination = it) }
-                MainScreen(ui.value, actions) { modifier -> MainScreenContent(modifier, AppUiFixture.state(ui.value), actions) }
+                val actions = AppUiFixture.actions()
+                val backStack = rememberNavBackStack(AppRoute.Live)
+                MainScreen(ui.value, actions, backStack = backStack) { route, modifier -> MainScreenContent(route, modifier, AppUiFixture.state(ui.value), actions) }
             }
         }
         for (night in listOf(false, true)) {
