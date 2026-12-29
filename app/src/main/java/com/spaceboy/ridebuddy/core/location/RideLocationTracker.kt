@@ -54,6 +54,7 @@ class RideLocationTracker(context: Context) : LocationListener {
         ) {
             return false
         }
+        if (manager?.hasProvider(LocationManager.GPS_PROVIDER) != true) return false
         val request = LocationRequest.Builder(LocationUpdateIntervalMillis)
             .setMinUpdateDistanceMeters(MinimumLocationDistanceMetres)
             .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY)
@@ -65,7 +66,7 @@ class RideLocationTracker(context: Context) : LocationListener {
 
     /** Unregisters and clears the published fix, so nothing reads a stale position. */
     fun stop() {
-        manager.removeUpdates(this)
+        manager?.removeUpdates(this)
         mutableLocation.value = null
     }
 

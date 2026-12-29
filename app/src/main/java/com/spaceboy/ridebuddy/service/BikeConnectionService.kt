@@ -47,6 +47,7 @@ class BikeConnectionService : LifecycleService() {
     private var locationForeground = false
     private var locationTracking = false
     private var locationPermissionMissing = false
+    private var currentStatusText = "Preparing bike connection"
 
     /**
      * Promotes to the foreground before any command is processed: a started service that has not
@@ -58,7 +59,7 @@ class BikeConnectionService : LifecycleService() {
         ServiceCompat.startForeground(
             this,
             NotificationId,
-            notifications.build("Preparing bike connection"),
+            notifications.build(currentStatusText),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
         )
         // GPS runs only while a ride or navigation needs it.
@@ -127,7 +128,7 @@ class BikeConnectionService : LifecycleService() {
                     ServiceCompat.startForeground(
                         this,
                         NotificationId,
-                        notifications.build("Preparing bike connection"),
+                        notifications.build(currentStatusText),
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION,
                     )
                 }.isSuccess
@@ -146,7 +147,8 @@ class BikeConnectionService : LifecycleService() {
 
     private fun publishNotification(state: BikeConnectionState) {
         if (state is BikeConnectionState.Disconnected || state is BikeConnectionState.Failed) return
-        notifications.publish(connectionNotificationStatus(state, locationPermissionMissing))
+        currentStatusText = connectionNotificationStatus(state, locationPermissionMissing)
+        notifications.publish(currentStatusText)
     }
 
     /**

@@ -34,12 +34,14 @@ import com.spaceboy.ridebuddy.data.AppSettingsRepository
 import com.spaceboy.ridebuddy.core.alerts.RidingAlertMonitor
 import com.spaceboy.ridebuddy.core.alerts.WeatherAlertProvider
 import com.spaceboy.ridebuddy.domain.BikeConnection
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 
 /**
  * The process's dependency graph: one flat set of process-scoped singletons in a fixed
@@ -61,7 +63,7 @@ class AppContainer(context: Context) {
     private val protectionAcceptanceStore = LinkStateProtectionAcceptanceStore(linkState)
     private val bikeIdentityRepository = BikeIdentityRepository(linkState, applicationScope)
     val appSettings = AppSettingsRepository.create(context, applicationScope)
-    internal val bikeConnectionDemand = BikeConnectionDemandController(linkState)
+    internal val bikeConnectionDemand = BikeConnectionDemandController(linkState, applicationScope)
     internal val connectionEventJournal = ConnectionEventJournal(
         store = FileConnectionEventStore.create(context),
         scope = applicationScope,
@@ -79,7 +81,7 @@ class AppContainer(context: Context) {
     private val rideLocationLabeler = RideLocationLabeler(context)
     private val database = RideBuddyDatabase.open(context)
     val rideRepository = RideRepository(database, RawTelemetryDatabase.open(context), applicationScope)
-    val bikeCompanionManager = BikeCompanionManager(context, protectionAcceptanceStore, bikeIdentityRepository)
+    val bikeCompanionManager = BikeCompanionManager(context, protectionAcceptanceStore, bikeIdentityRepository, applicationScope)
     val rideRecorder = RideRecorder(
         bikeConnection,
         rideRepository,
@@ -89,8 +91,15 @@ class AppContainer(context: Context) {
         rideLocationLabeler,
     )
     private val rideHistoryMaintenance = RideHistoryMaintenance(rideRepository, appSettings, applicationScope)
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
     val navigationApiKey = NavigationApiKey(SecureNavigationApiKeyStore(context), applicationScope)
-    val destinationParser = DestinationParser(rideLocationLabeler)
+    val destinationParser = DestinationParser(rideLocationLabeler, httpClient)
     val tripRepository = TripRepository(database.trips(), applicationScope)
     val destinationRepository = DestinationRepository(
         database.destinations(),
@@ -135,10 +144,20 @@ class AppContainer(context: Context) {
         rideLocationTracker,
         appSettings,
         applicationScope,
+        httpClient,
     ) { message ->
         if (ridingAlertMonitor.weatherAlert(message)) {
             clusterDisplay.presentTextAlert("WEATHER ALERT. $message")
         }
+    }
+
+    internal val isStartupLoaded: Boolean
+        get() = appSettings.loaded.value && linkState.loaded.value && bikeCompanionManager.loaded.value
+
+    internal suspend fun awaitStartupLoaded() {
+        appSettings.awaitLoaded()
+        linkState.awaitLoaded()
+        bikeCompanionManager.awaitLoaded()
     }
 
     init {

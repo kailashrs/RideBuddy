@@ -1,5 +1,6 @@
 package com.spaceboy.ridebuddy.core.tft
 
+import android.os.SystemClock
 import com.google.android.libraries.mapsplatform.turnbyturn.model.NavInfo
 import com.spaceboy.ridebuddy.ble.BleCharacteristics
 import com.spaceboy.ridebuddy.core.calls.TftCallState
@@ -25,6 +26,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** What the route side of the display should show. */
 internal sealed interface RouteDisplay {
@@ -164,7 +167,11 @@ internal fun callScreen(call: TrackedCall?, settings: AppSettings): Map<ClusterF
     return buildMap {
         put(ClusterField(BleCharacteristics.CallState), state)
         if (settings.callerDisplay && call.state != TftCallState.Outgoing) {
-            put(ClusterField(BleCharacteristics.CallerName), TftCallEncoder.callerName(call.callerName ?: call.callerNumber ?: "Unknown caller"))
+            val fallbackLabel = if (call.restricted) TftCallEncoder.PrivateNumberLabel else TftCallEncoder.UnknownNumberLabel
+            put(
+                ClusterField(BleCharacteristics.CallerName),
+                TftCallEncoder.callerName(call.callerName, fallbackNumber = call.callerNumber, defaultLabel = fallbackLabel),
+            )
             put(ClusterField(BleCharacteristics.CallerNumber), TftCallEncoder.callerNumber(call.callerNumber.orEmpty()))
         }
     }
@@ -257,6 +264,7 @@ class ClusterDisplay(
     private val connection: BikeConnection,
     private val settings: StateFlow<AppSettings>,
     private val scope: CoroutineScope,
+    private val elapsedRealtimeMillis: () -> Long = SystemClock::elapsedRealtime,
 ) : GuidanceOutput {
     private val route = MutableStateFlow<RouteDisplay>(RouteDisplay.None)
     private val alert = MutableStateFlow<String?>(null)
@@ -264,6 +272,9 @@ class ClusterDisplay(
     private val callReady = MutableStateFlow(false)
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val lock = Any()
+    private val writerMutex = Mutex()
+    private val testMutex = Mutex()
+    private var exclusiveTestActive = false
     private var shown = ShownDisplay()
     private var shownGeneration = 0L
     private var suspended = false
@@ -415,25 +426,51 @@ class ClusterDisplay(
         wake.trySend(Unit)
     }
 
+    /**
+     * Suspends live cluster writes for the duration of [block] (e.g. parked display validation),
+     * waiting for any in-flight write to finish, then forgets what the cluster showed so live
+     * navigation and call state resync cleanly afterward.
+     */
+    suspend fun <T> withExclusiveTestAccess(block: suspend () -> T): T = testMutex.withLock {
+        synchronized(lock) { exclusiveTestActive = true }
+        writerMutex.withLock {
+            // Drain any in-flight write before returning control to the caller.
+        }
+        try {
+            block()
+        } finally {
+            synchronized(lock) {
+                exclusiveTestActive = false
+                shown = ShownDisplay()
+                shownGeneration++
+                suspended = false
+            }
+            wake.trySend(Unit)
+        }
+    }
+
     private suspend fun writeLoop() {
         var failures = 0
-        var lastPacedAt = 0L
+        var lastPacedAt = Long.MIN_VALUE / 2
         for (ignored in wake) {
             while (transportReady) {
                 val (write, generation) = synchronized(lock) {
-                    if (suspended) return@synchronized null to shownGeneration
+                    if (suspended || exclusiveTestActive) return@synchronized null to shownGeneration
                     nextClusterWrite(desired(), shown) to shownGeneration
                 }
                 if (write == null) {
-                    scheduleArrivalClear()
+                    if (!synchronized(lock) { exclusiveTestActive }) scheduleArrivalClear()
                     break
                 }
                 if (write.paced) {
-                    val wait = MinimumWriteIntervalMillis - (System.currentTimeMillis() - lastPacedAt)
+                    val wait = MinimumWriteIntervalMillis - (elapsedRealtimeMillis() - lastPacedAt)
                     if (wait > 0) delay(wait.milliseconds)
                 }
-                val delivered = write.frames.all { frame -> connection.writeAndAwait(frame) }
-                if (write.paced) lastPacedAt = System.currentTimeMillis()
+                val delivered = writerMutex.withLock {
+                    if (synchronized(lock) { exclusiveTestActive }) return@withLock null
+                    write.frames.all { frame -> connection.writeAndAwait(frame) }
+                } ?: break
+                if (write.paced) lastPacedAt = elapsedRealtimeMillis()
                 if (delivered) {
                     failures = 0
                     synchronized(lock) { if (generation == shownGeneration) shown = write.after(shown) }

@@ -56,6 +56,9 @@ class StationaryTftValidator(
             }
             if (index != frames.lastIndex) pauseBetweenWrites(frame.hold)
         }
+        safetyStopReason()?.let { reason ->
+            return StationaryTftTestResult.SafetyStopped(reason, frames.size)
+        }
         return StationaryTftTestResult.Succeeded(frames.size)
     }
 

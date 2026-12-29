@@ -7,6 +7,8 @@ import com.spaceboy.ridebuddy.core.companion.AssociatedBike
 import com.spaceboy.ridebuddy.core.companion.BleAppearanceDecision
 import com.spaceboy.ridebuddy.domain.BikeConnectionState
 import com.spaceboy.ridebuddy.domain.ConnectionAttemptTrigger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Receives presence callbacks for the associated motorcycle, so the app can connect when it
@@ -28,6 +30,18 @@ class BikeCompanionDeviceService : CompanionDeviceService() {
      * dropped and the local record reconciled.
      */
     override fun onDevicePresenceEvent(event: DevicePresenceEvent) {
+        // Wait for async startup stores on a cold background bind before reading state.
+        if (!container.isStartupLoaded) {
+            container.applicationScope.launch(Dispatchers.Main.immediate) {
+                container.awaitStartupLoaded()
+                handlePresenceEvent(event)
+            }
+            return
+        }
+        handlePresenceEvent(event)
+    }
+
+    private fun handlePresenceEvent(event: DevicePresenceEvent) {
         if (event.event == DevicePresenceEvent.EVENT_ASSOCIATION_REMOVED) {
             container.connectionEventJournal.record(
                 "Companion event: association ${event.associationId} removed; disconnecting",

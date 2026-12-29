@@ -6,32 +6,29 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * 8740 is not call-only. The OEM switches on its value: 0 and 1 are reject and answer while a call
- * is up, and 2 is the cluster announcing it has come up and wants the phone's state again.
+ * 8740 is not call-only: 0/1 are reject and answer, 2 is cluster ready, and 3 is the cluster
+ * asserting a call is active on its side. Exercises production [parseCallControl].
  */
 class ClusterControlEventTest {
     @Test
     fun `zero and one are call actions`() {
-        assertEquals(BikeControlEvent.CallAction(0), callControlEvent(byteArrayOf(0)))
-        assertEquals(BikeControlEvent.CallAction(1), callControlEvent(byteArrayOf(1)))
+        assertEquals(BikeControlEvent.CallAction(0), parseCallControl(byteArrayOf(0)))
+        assertEquals(BikeControlEvent.CallAction(1), parseCallControl(byteArrayOf(1)))
     }
 
     @Test
     fun `two is the cluster announcing it is ready`() {
-        assertEquals(BikeControlEvent.ClusterReady, callControlEvent(byteArrayOf(2)))
+        assertEquals(BikeControlEvent.ClusterReady, parseCallControl(byteArrayOf(2)))
+    }
+
+    @Test
+    fun `three is the cluster asserting a live call`() {
+        assertEquals(BikeControlEvent.ClusterCallActive, parseCallControl(byteArrayOf(3)))
     }
 
     @Test
     fun `anything else is not guessed at`() {
-        assertNull(callControlEvent(byteArrayOf(3)))
-        assertNull(callControlEvent(byteArrayOf()))
+        assertNull(parseCallControl(byteArrayOf(4)))
+        assertNull(parseCallControl(byteArrayOf()))
     }
 }
-
-/** Mirrors the CallControl branch in AndroidBikeConnection.onNotification. */
-private fun callControlEvent(value: ByteArray): BikeControlEvent? =
-    when (value.firstOrNull()?.toInt()?.and(0xFF)) {
-        0, 1 -> BikeControlEvent.CallAction(value.first().toInt() and 0xFF)
-        2 -> BikeControlEvent.ClusterReady
-        else -> null
-    }

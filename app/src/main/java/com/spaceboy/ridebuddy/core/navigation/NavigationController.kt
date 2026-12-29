@@ -21,6 +21,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -145,6 +147,14 @@ class NavigationController(
                     log("Connection ended; stopping navigation")
                     stop()
                 }
+            }
+        }
+        scope.launch(Dispatchers.Main) {
+            settings.map { it.voiceGuidance }.distinctUntilChanged().collect { enabled ->
+                navigator?.setAudioGuidance(
+                    if (enabled) Navigator.AudioGuidance.VOICE_ALERTS_AND_GUIDANCE
+                    else Navigator.AudioGuidance.SILENT,
+                )
             }
         }
     }

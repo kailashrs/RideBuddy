@@ -13,12 +13,11 @@ import java.io.OutputStream
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
@@ -112,17 +111,33 @@ data class AppSettings(
  * Reads and writes [AppSettings] through a DataStore.
  *
  * Settings are read on hot paths like telemetry handling, so the current value is held in a
- * [StateFlow]; the first value is loaded before construction returns. Writes run one at a time
- * in call order.
+ * [StateFlow] without blocking startup. Writes run one at a time in call order.
  */
 class AppSettingsRepository(
     private val store: DataStore<AppSettings>,
     private val scope: CoroutineScope,
 ) {
-    val settings: StateFlow<AppSettings> =
-        store.data.stateIn(scope, SharingStarted.Eagerly, runBlocking { store.data.first() })
+    private val immediate = (store.data as? StateFlow<AppSettings>)?.value
+    private val mutableSettings = MutableStateFlow(immediate ?: AppSettings())
+    private val mutableLoaded = MutableStateFlow(immediate != null)
+    val settings: StateFlow<AppSettings> = mutableSettings.asStateFlow()
+    val loaded: StateFlow<Boolean> = mutableLoaded.asStateFlow()
 
     private val writeDispatcher = Dispatchers.IO.limitedParallelism(1)
+
+    init {
+        scope.launch {
+            store.data.collect {
+                mutableSettings.value = it
+                mutableLoaded.value = true
+            }
+        }
+    }
+
+    suspend fun awaitLoaded(): AppSettings {
+        loaded.first { it }
+        return settings.value
+    }
 
     fun update(transform: (AppSettings) -> AppSettings) {
         scope.launch(writeDispatcher) { store.updateData(transform) }

@@ -9,12 +9,12 @@ import com.spaceboy.ridebuddy.data.JsonSerializer
 import com.spaceboy.ridebuddy.domain.BikeIdentity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 
 /**
@@ -44,17 +44,35 @@ internal data class StoredBikeIdentity(
 }
 
 
-/** Current value synchronously, writes serialised in call order. */
+/** Current value without blocking startup; writes serialised in call order. */
 internal class LinkStateStore(
     private val store: DataStore<LinkState>,
     private val scope: CoroutineScope,
 ) {
-    val state: StateFlow<LinkState> =
-        store.data.stateIn(scope, SharingStarted.Eagerly, runBlocking { store.data.first() })
+    private val immediate = (store.data as? StateFlow<LinkState>)?.value
+    private val mutableState = MutableStateFlow(immediate ?: LinkState())
+    private val mutableLoaded = MutableStateFlow(immediate != null)
+    val state: StateFlow<LinkState> = mutableState.asStateFlow()
+    val loaded: StateFlow<Boolean> = mutableLoaded.asStateFlow()
 
     private val writeDispatcher = Dispatchers.IO.limitedParallelism(1)
 
+    init {
+        scope.launch {
+            store.data.collect {
+                mutableState.value = it
+                mutableLoaded.value = true
+            }
+        }
+    }
+
+    suspend fun awaitLoaded(): LinkState {
+        loaded.first { it }
+        return state.value
+    }
+
     fun update(transform: (LinkState) -> LinkState) {
+        if (mutableLoaded.value) mutableState.update(transform)
         scope.launch(writeDispatcher) { store.updateData(transform) }
     }
 

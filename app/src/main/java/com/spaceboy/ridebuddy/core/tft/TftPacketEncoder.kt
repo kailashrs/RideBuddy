@@ -51,8 +51,8 @@ object TftPacketEncoder {
      *
      * Exposed separately because the pictogram vocabulary carries status as well as turns:
      * [PictogramRecalculating] paired with a "RECALCULATION" banner is how a reroute is
-     * shown, and [PictogramSignalLost] with "SIGNAL LOST" is how a GPS dropout is. Neither
-     * is a session change — the display stays in guidance and only this field moves.
+     * shown. This is not a session change — the display stays in guidance and only this field
+     * moves.
      *
      * Byte 3 is a fixed `0xFF` delimiter separating the roundabout exit from the next
      * pictogram, not a "no next icon" sentinel.
@@ -72,8 +72,7 @@ object TftPacketEncoder {
         this[8] = End.toByte()
     }
 
-    /** Cluster pictograms that report state rather than a turn. */
-    const val PictogramSignalLost = 202
+    /** Cluster pictogram that reports state rather than a turn. */
     const val PictogramRecalculating = 203
 
     /**
@@ -217,9 +216,9 @@ object TftPacketEncoder {
 
     /** Word wrapping, common road abbreviations and byte-safe truncation for the 16-byte rows. */
     private fun readableTextRows(text: String, maxRows: Int): List<ByteArray> {
-        val normalized = text.replace(Regex("[\\p{Cc}\\p{Cf}\\s]+"), " ").trim()
-        var remaining = RoadAbbreviations.entries.fold(normalized) { value, (word, short) ->
-            value.replace(Regex("\\b$word\\b", RegexOption.IGNORE_CASE), short)
+        val normalized = text.replace(WhitespaceControlRegex, " ").trim()
+        var remaining = CompiledRoadAbbreviations.fold(normalized) { value, (regex, short) ->
+            value.replace(regex, short)
         }
         return buildList {
             repeat(maxRows) { row ->
@@ -246,7 +245,12 @@ object TftPacketEncoder {
         var bytes = 0
         while (index < length) {
             val codePoint = Character.codePointAt(this, index)
-            val count = String(Character.toChars(codePoint)).toByteArray(Charsets.UTF_8).size
+            val count = when {
+                codePoint <= 0x7F -> 1
+                codePoint <= 0x7FF -> 2
+                codePoint <= 0xFFFF -> 3
+                else -> 4
+            }
             if (bytes + count > byteLimit) break
             bytes += count
             index += Character.charCount(codePoint)
@@ -254,11 +258,13 @@ object TftPacketEncoder {
         return substring(0, index)
     }
 
-    private val RoadAbbreviations = mapOf(
+    private val WhitespaceControlRegex = Regex("[\\p{Cc}\\p{Cf}\\s]+")
+
+    private val CompiledRoadAbbreviations = listOf(
         "National Highway" to "NH", "State Highway" to "SH",
         "Road" to "Rd", "Street" to "St", "Avenue" to "Ave",
         "Highway" to "Hwy", "Boulevard" to "Blvd", "Junction" to "Jct",
-    )
+    ).map { (word, short) -> Regex("\\b$word\\b", RegexOption.IGNORE_CASE) to short }
 
     /**
      * One text-row packet: tag, row index, total packet length, the bytes, terminator.

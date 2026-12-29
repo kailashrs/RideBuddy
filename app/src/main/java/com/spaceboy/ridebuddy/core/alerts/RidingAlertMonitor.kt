@@ -3,6 +3,7 @@ package com.spaceboy.ridebuddy.core.alerts
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.spaceboy.ridebuddy.R
@@ -32,6 +33,7 @@ class RidingAlertMonitor(
     private val rideRecorder: RideRecorder,
     private val settings: AppSettingsRepository,
     private val scope: CoroutineScope,
+    private val elapsedRealtimeMillis: () -> Long = SystemClock::elapsedRealtime,
 ) {
     private val appContext = context.applicationContext
     private val notifications = appContext.getSystemService(NotificationManager::class.java)
@@ -100,12 +102,13 @@ class RidingAlertMonitor(
      * notification access denied it is skipped, but the alert itself still counts as raised.
      */
     private fun alert(key: String, title: String, message: String): Boolean {
-        val now = System.currentTimeMillis()
+        val now = elapsedRealtimeMillis()
         return synchronized(lastAlertAt) {
             // A weather request or buffered telemetry event may finish after the link ends.
             // Check and publish under the cleanup lock so it cannot recreate an ended alert.
             if (connection.connectionState.value !is BikeConnectionState.Connected) return false
-            if (now - (lastAlertAt[key] ?: 0L) < AlertCooldownMillis) return false
+            val previous = lastAlertAt[key]
+            if (previous != null && now - previous < AlertCooldownMillis) return false
             lastAlertAt[key] = now
             if (NotificationManagerCompat.from(appContext).areNotificationsEnabled()) {
                 notifications.notify(

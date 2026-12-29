@@ -177,6 +177,36 @@ class ClusterDisplayTest {
     }
 
     @Test
+    fun `call screen falls back from non latin caller name to number and uses private or unknown label otherwise`() {
+        val nonLatin = callScreen(
+            call.copy(callerName = "अम्मा", callerNumber = "+919876543210"),
+            AppSettings(callerDisplay = true),
+        )!!
+        assertEquals(
+            TftCallEncoder.callerName("919876543210").toList(),
+            nonLatin.getValue(ClusterField(BleCharacteristics.CallerName)).toList(),
+        )
+
+        val restricted = callScreen(
+            call.copy(callerName = null, callerNumber = null, restricted = true),
+            AppSettings(callerDisplay = true),
+        )!!
+        assertEquals(
+            TftCallEncoder.callerName(TftCallEncoder.PrivateNumberLabel).toList(),
+            restricted.getValue(ClusterField(BleCharacteristics.CallerName)).toList(),
+        )
+
+        val unknown = callScreen(
+            call.copy(callerName = null, callerNumber = null, restricted = false),
+            AppSettings(callerDisplay = true),
+        )!!
+        assertEquals(
+            TftCallEncoder.callerName(TftCallEncoder.UnknownNumberLabel).toList(),
+            unknown.getValue(ClusterField(BleCharacteristics.CallerName)).toList(),
+        )
+    }
+
+    @Test
     fun `an ended call is written once, and never for a call that was not shown`() {
         val (_, ringing) = drive(DesiredDisplay(null, callScreen(call, AppSettings(callerDisplay = true)), callReady = true))
 
@@ -240,13 +270,50 @@ class ClusterDisplayTest {
         assertEquals(1, answered)
     }
 
+    @Test
+    fun `exclusive test access pauses background writes and resyncs afterward`() = withDisplay { display, connection ->
+        display.preview(NavigationDestination(12.97, 77.59, title), null, null)
+        awaitWrites(connection) { it.count { write -> write.characteristic == text } == 3 }
+        val countBefore = synchronized(connection.writes) { connection.writes.size }
+
+        display.withExclusiveTestAccess {
+            // Mutate route during exclusive test access; ClusterDisplay must NOT write.
+            display.preview(NavigationDestination(12.98, 77.60, "Second Place"), null, null)
+            delay(250)
+            assertEquals(countBefore, synchronized(connection.writes) { connection.writes.size })
+        }
+
+        // After exit, ClusterDisplay forgets what was shown and resyncs the new route.
+        awaitWrites(connection) { it.size > countBefore && it.count { write -> write.characteristic == text } >= 6 }
+    }
+
+    @Test
+    fun `monotonic write pacing ignores backward wall clock changes`() = runBlocking {
+        var monotonic = 1_000L
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val connection = FakeBikeConnection()
+        val display = ClusterDisplay(connection, MutableStateFlow(AppSettings(tftNavigationOutputEnabled = true)), scope) {
+            monotonic
+        }
+        try {
+            delay(50)
+            display.preview(NavigationDestination(12.97, 77.59, title), 5_000, 600)
+            awaitWrites(connection) { it.any { write -> write.characteristic == BleCharacteristics.NavigationTrip } }
+            monotonic += 250L
+            display.stopped()
+            awaitWrites(connection) { it.last().characteristic == BleCharacteristics.NavigationSpeedLimit }
+        } finally {
+            scope.cancel()
+        }
+    }
+
     private fun withDisplay(
         settings: AppSettings = AppSettings(tftNavigationOutputEnabled = true),
         block: suspend (ClusterDisplay, FakeBikeConnection) -> Unit,
     ) = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val connection = FakeBikeConnection()
-        val display = ClusterDisplay(connection, MutableStateFlow(settings), scope)
+        val display = ClusterDisplay(connection, MutableStateFlow(settings), scope, elapsedRealtimeMillis = System::currentTimeMillis)
         try {
             delay(50)
             block(display, connection)

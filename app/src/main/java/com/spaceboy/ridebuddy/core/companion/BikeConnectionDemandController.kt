@@ -1,6 +1,9 @@
 package com.spaceboy.ridebuddy.core.companion
 
+import com.spaceboy.ridebuddy.ble.LinkState
 import com.spaceboy.ridebuddy.ble.LinkStateStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 /** Whether the app may connect on its own, without the rider asking. */
 internal enum class AutomaticConnectionDemand {
@@ -101,18 +104,33 @@ internal fun bikeConnectionDemandTransition(
  * callback into an immediate reconnect. A genuine BLE disappearance arms automatic connection
  * for the next appearance, while an explicit Connect action always overrides suppression.
  */
-internal class BikeConnectionDemandController(private val linkState: LinkStateStore) {
+internal class BikeConnectionDemandController(
+    private val linkState: LinkStateStore,
+    scope: CoroutineScope? = null,
+) {
     private val lock = Any()
-    private var state = linkState.state.value.let { stored ->
-        BikeConnectionDemandState(
-            automaticConnectionDemand = if (stored.automaticConnectionSuppressed) {
-                AutomaticConnectionDemand.SuppressedUntilBleDisappears
-            } else {
-                AutomaticConnectionDemand.Allowed
-            },
-            awaitingBleAppearance = stored.awaitingBleAppearance,
-        )
+    private var mutatedBeforeLoad = false
+    private var state = linkState.state.value.toDemandState()
+
+    init {
+        if (!linkState.loaded.value && scope != null) {
+            scope.launch {
+                val loaded = linkState.awaitLoaded()
+                synchronized(lock) {
+                    if (!mutatedBeforeLoad) state = loaded.toDemandState()
+                }
+            }
+        }
     }
+
+    private fun LinkState.toDemandState() = BikeConnectionDemandState(
+        automaticConnectionDemand = if (automaticConnectionSuppressed) {
+            AutomaticConnectionDemand.SuppressedUntilBleDisappears
+        } else {
+            AutomaticConnectionDemand.Allowed
+        },
+        awaitingBleAppearance = awaitingBleAppearance,
+    )
 
     /** The rider asked to connect. Always clears suppression. */
     fun allowExplicitConnection() {
@@ -146,6 +164,7 @@ internal class BikeConnectionDemandController(private val linkState: LinkStateSt
      * neither grant duplicate callbacks a new budget nor discard the next actual appearance.
      */
     private fun transition(event: BikeConnectionDemandEvent): BikeConnectionDemandTransition = synchronized(lock) {
+        mutatedBeforeLoad = true
         val previous = state
         bikeConnectionDemandTransition(state, event).also { transition ->
             state = transition.state

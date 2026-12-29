@@ -58,7 +58,7 @@ class BleCaptureRecorder internal constructor(
      * Appends one entry when capture is enabled, dropping the oldest once the buffer is
      * full. [payload] is copied because the framework reuses its buffers.
      */
-    fun record(direction: BleCaptureDirection, characteristic: UUID, payload: ByteArray, outcome: String? = null) {
+    fun record(direction: BleCaptureDirection, characteristic: UUID, payload: ByteArray) {
         val immediateSnapshot = synchronized(lock) {
             if (!enabled) return
             val entry = BleCaptureEntry(
@@ -66,7 +66,6 @@ class BleCaptureRecorder internal constructor(
                 direction = direction,
                 characteristic = characteristic,
                 payload = payload.copyOf(),
-                outcome = outcome,
             )
             if (entries.size == MaxEntries) {
                 entries.removeFirst()
@@ -139,12 +138,11 @@ data class BleCaptureEntry(
     val direction: BleCaptureDirection,
     val characteristic: UUID,
     val payload: ByteArray,
-    val outcome: String?,
 ) {
     fun format(): String {
         val timestamp = TimestampFormatter.format(Instant.ofEpochMilli(timestampMillis))
         val bytes = payload.toSpacedHex()
-        return listOfNotNull(timestamp, direction.label, characteristic, bytes, outcome)
+        return listOf(timestamp, direction.label, characteristic, bytes)
             .joinToString("  ")
     }
 }

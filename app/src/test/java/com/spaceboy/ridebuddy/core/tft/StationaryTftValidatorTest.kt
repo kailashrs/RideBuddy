@@ -311,6 +311,42 @@ class StationaryTftValidatorTest {
         )
         assertEquals(1, connection.writes.size)
     }
+
+    @Test
+    fun `reports BikeMoving when movement starts before or after the final write`() = runBlocking {
+        val now = 10_000L
+        val connection = RecordingConnection(receivedAtElapsedRealtime = now)
+        var pauses = 0
+        val validator = StationaryTftValidator(
+            connection,
+            pauseBetweenWrites = {
+                pauses++
+                // 7 calls frames have 6 pauses; moving during the last pause stops before frame 7.
+                if (pauses == 6) connection.publishSpeed(5.0, now)
+            },
+            elapsedRealtimeMillis = { now },
+        )
+
+        val beforeLast = validator.run(StationaryTftPhase.Calls)
+        assertEquals(
+            StationaryTftTestResult.SafetyStopped(StationaryTftSafetyReason.BikeMoving, 6),
+            beforeLast,
+        )
+
+        // Moving during the 7th write triggers the post-loop safety check with completedWrites = 7.
+        val afterLastConnection = RecordingConnection(receivedAtElapsedRealtime = now).apply {
+            onWrite = { writeNumber -> if (writeNumber == 7) publishSpeed(5.0, now) }
+        }
+        val afterLast = StationaryTftValidator(
+            afterLastConnection,
+            pauseBetweenWrites = {},
+            elapsedRealtimeMillis = { now },
+        ).run(StationaryTftPhase.Calls)
+        assertEquals(
+            StationaryTftTestResult.SafetyStopped(StationaryTftSafetyReason.BikeMoving, 7),
+            afterLast,
+        )
+    }
 }
 
 private class RecordingConnection(
@@ -320,6 +356,7 @@ private class RecordingConnection(
     data class Write(val characteristic: UUID, val payload: ByteArray, val mode: BikeWriteMode)
 
     val writes = mutableListOf<Write>()
+    var onWrite: (Int) -> Unit = {}
     override val connectionState: StateFlow<BikeConnectionState> =
         MutableStateFlow(BikeConnectionState.Connected("RS 457", null))
     override val readings: SharedFlow<TelemetryReading> = MutableSharedFlow()
@@ -341,6 +378,7 @@ private class RecordingConnection(
 
     override suspend fun writeAndAwait(write: BikeWrite): Boolean {
         writes += Write(write.characteristic, write.payload, write.mode)
+        onWrite(writes.size)
         return failAtWrite != writes.size
     }
 

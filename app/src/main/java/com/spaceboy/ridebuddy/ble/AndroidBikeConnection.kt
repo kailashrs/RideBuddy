@@ -73,7 +73,7 @@ internal class AndroidBikeConnection(
     private val onAttemptsExhausted: () -> Unit,
 ) : BikeConnection {
     private val appContext = context.applicationContext
-    private val adapter = appContext.getSystemService(BluetoothManager::class.java).adapter
+    private val adapter = appContext.getSystemService(BluetoothManager::class.java)?.adapter
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val manager = BikeBleManager(appContext)
     private val telemetryStream = BikeTelemetryStream()
@@ -199,6 +199,8 @@ internal class AndroidBikeConnection(
         if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
             return AttemptOutcome.Stop("Allow Nearby devices to connect to the motorcycle", "Allow Nearby devices access.")
         }
+        val adapter = adapter
+            ?: return AttemptOutcome.Stop("Bluetooth adapter unavailable", "Bluetooth isn't available on this device.")
         if (!adapter.isEnabled) return AttemptOutcome.Stop("Turn on Bluetooth to connect to the motorcycle", "Turn on Bluetooth.")
         val device = adapter.getRemoteDevice(target.address.toByteArray())
 
@@ -287,6 +289,10 @@ internal class AndroidBikeConnection(
         }
         journal.record("Required motorcycle subscriptions are ready")
         if (withTimeoutOrNull(VerificationTimeoutMillis) { sessionEvidence.first { it } } == null) {
+            if (path == ProtectionPath.StoredAcceptance) {
+                protectionAcceptance.clear(target.address)
+                journal.record("Stored acceptance did not yield telemetry; falling back to protection challenge")
+            }
             return AttemptOutcome.Retry("Protected session verification timed out")
         }
         protectionAcceptance.markAccepted(target.address)
@@ -336,20 +342,13 @@ internal class AndroidBikeConnection(
             }
 
             // The command is byte 1 of a three-byte event, not byte 0.
-            BleCharacteristics.NavigationControl -> when (value.takeIf { it.size >= 3 }?.get(1)?.toInt()?.and(0xFF)) {
-                1 -> BikeControlEvent.StartNavigation
-                3 -> BikeControlEvent.ExitNavigation
-                else -> null.also { journal.record("Unhandled navigation control ${value.toSpacedHex()}") }
-            }?.let(mutableControls::tryEmit)
+            BleCharacteristics.NavigationControl -> parseNavigationControl(value)?.let(mutableControls::tryEmit)
+                ?: journal.record("Unhandled navigation control ${value.toSpacedHex()}")
 
             // Not call-only: 0 and 1 are handlebar reject and answer, 2 is the cluster announcing it
             // has come up, and 3 is the cluster asserting a call is live on its side.
-            BleCharacteristics.CallControl -> when (val code = value.firstOrNull()?.toInt()?.and(0xFF)) {
-                0, 1 -> BikeControlEvent.CallAction(code)
-                2 -> BikeControlEvent.ClusterReady
-                3 -> BikeControlEvent.ClusterCallActive
-                else -> null.also { journal.record("Unhandled call control ${value.toSpacedHex()}") }
-            }?.let(mutableControls::tryEmit)
+            BleCharacteristics.CallControl -> parseCallControl(value)?.let(mutableControls::tryEmit)
+                ?: journal.record("Unhandled call control ${value.toSpacedHex()}")
         }
         mutableDiagnostics.update { it.withFrame(frameLine, now) }
     }
@@ -628,3 +627,20 @@ private fun statusName(status: Int): String = when (status) {
     0x85 -> "GATT_ERROR"
     else -> "status $status"
 }
+
+/** Command byte is at index 1 of the three-byte `8730` handlebar navigation control packet. */
+internal fun parseNavigationControl(value: ByteArray): BikeControlEvent? =
+    when (value.takeIf { it.size >= 3 }?.get(1)?.toInt()?.and(0xFF)) {
+        1 -> BikeControlEvent.StartNavigation
+        3 -> BikeControlEvent.ExitNavigation
+        else -> null
+    }
+
+/** Decodes the `8740` call/cluster-state control packet. */
+internal fun parseCallControl(value: ByteArray): BikeControlEvent? =
+    when (val code = value.firstOrNull()?.toInt()?.and(0xFF)) {
+        0, 1 -> BikeControlEvent.CallAction(code)
+        2 -> BikeControlEvent.ClusterReady
+        3 -> BikeControlEvent.ClusterCallActive
+        else -> null
+    }

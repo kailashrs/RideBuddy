@@ -16,10 +16,14 @@ import com.spaceboy.ridebuddy.ble.BikeHogpServiceUuidString
 import com.spaceboy.ridebuddy.ble.BikeIdentityRepository
 import com.spaceboy.ridebuddy.ble.BikeNameFilter
 import com.spaceboy.ridebuddy.ble.ProtectionAcceptanceStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 /** The paired motorcycle, as the system's companion association describes it. */
 data class AssociatedBike(
@@ -48,18 +52,36 @@ class BikeCompanionManager internal constructor(
     context: Context,
     private val protectionAcceptanceStore: ProtectionAcceptanceStore,
     private val bikeIdentityRepository: BikeIdentityRepository,
+    scope: CoroutineScope? = null,
 ) {
     private val appContext = context.applicationContext
     private val manager = appContext.getSystemService(CompanionDeviceManager::class.java)
-    private val mutableState = MutableStateFlow(BikeAssociationState(bike = readAssociation()))
+    private val mutableState = MutableStateFlow(BikeAssociationState())
+    private val mutableLoaded = MutableStateFlow(false)
 
     val state: StateFlow<BikeAssociationState> = mutableState.asStateFlow()
+    val loaded: StateFlow<Boolean> = mutableLoaded.asStateFlow()
 
     init {
-        mutableState.value.bike?.let { bike ->
+        if (scope != null) {
+            scope.launch(Dispatchers.IO) { hydrate() }
+        } else {
+            hydrate()
+        }
+    }
+
+    suspend fun awaitLoaded() {
+        loaded.first { it }
+    }
+
+    private fun hydrate() {
+        val bike = readAssociation()
+        if (bike != null) {
             bikeIdentityRepository.select(bike.address)
+            mutableState.update { it.copy(bike = bike) }
             ensurePresenceObservation()
         }
+        mutableLoaded.value = true
     }
 
     /**
@@ -168,8 +190,8 @@ class BikeCompanionManager internal constructor(
         mutableState.value = BikeAssociationState()
     }
 
-    fun associatedBike(associationId: Int? = null): AssociatedBike? =
-        state.value.bike?.takeIf { associationId == null || it.associationId == associationId }
+    fun associatedBike(associationId: Int): AssociatedBike? =
+        state.value.bike?.takeIf { it.associationId == associationId }
 
     /** Records a device returned by the picker, which only offers this motorcycle family. */
     private fun accept(associationInfo: AssociationInfo): AssociatedBike? {
@@ -184,7 +206,7 @@ class BikeCompanionManager internal constructor(
 
     /** The most recent association; the picker only ever offers this motorcycle family. */
     private fun readAssociation(): AssociatedBike? =
-        manager.myAssociations.sortedBy(AssociationInfo::getId)?.lastOrNull { it.toBike() != null }?.toBike()
+        manager.myAssociations.sortedBy(AssociationInfo::getId).lastOrNull { it.toBike() != null }?.toBike()
 
     private fun forgetPerBikeState(address: MacAddress) {
         protectionAcceptanceStore.clear(address)
