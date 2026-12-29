@@ -1,6 +1,6 @@
 package com.spaceboy.ridebuddy.data
 
-import androidx.room.Room
+import androidx.room3.Room
 import com.spaceboy.ridebuddy.core.navigation.NavigationDestination
 import com.spaceboy.ridebuddy.data.db.Destination
 import com.spaceboy.ridebuddy.data.db.RideBuddyDatabase

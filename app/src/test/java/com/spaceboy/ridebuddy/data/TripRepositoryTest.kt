@@ -1,6 +1,6 @@
 package com.spaceboy.ridebuddy.data
 
-import androidx.room.Room
+import androidx.room3.Room
 import android.database.sqlite.SQLiteDatabase
 import java.io.File
 import kotlinx.serialization.json.Json

@@ -1,18 +1,18 @@
 package com.spaceboy.ridebuddy.data.db
 
 import android.content.Context
-import androidx.room.AutoMigration
-import androidx.room.Dao
-import androidx.room.Database
-import androidx.room.Entity
-import androidx.room.Insert
-import androidx.room.PrimaryKey
-import androidx.room.Query
-import androidx.room.Room
-import androidx.room.RoomDatabase
-import androidx.room.TypeConverter
-import androidx.room.TypeConverters
-import androidx.room.Upsert
+import androidx.room3.AutoMigration
+import androidx.room3.Dao
+import androidx.room3.Database
+import androidx.room3.Entity
+import androidx.room3.Insert
+import androidx.room3.PrimaryKey
+import androidx.room3.Query
+import androidx.room3.Room
+import androidx.room3.RoomDatabase
+import androidx.room3.ColumnTypeConverter
+import androidx.room3.ColumnTypeConverters
+import androidx.room3.Upsert
 import com.spaceboy.ridebuddy.data.Ride
 import com.spaceboy.ridebuddy.data.RoutePoint
 import com.spaceboy.ridebuddy.data.decodeRoute
@@ -70,10 +70,10 @@ interface RideSampleDao {
 }
 
 internal class RouteConverter {
-    @TypeConverter
+    @ColumnTypeConverter
     fun fromRoute(route: List<RoutePoint>): String = route.encode()
 
-    @TypeConverter
+    @ColumnTypeConverter
     fun toRoute(value: String): List<RoutePoint> = value.decodeRoute()
 }
 
@@ -88,7 +88,7 @@ internal class RouteConverter {
     version = 2,
     autoMigrations = [AutoMigration(from = 1, to = 2)],
 )
-@TypeConverters(RouteConverter::class)
+@ColumnTypeConverters(RouteConverter::class)
 abstract class RideBuddyDatabase : RoomDatabase() {
     abstract fun rides(): RideDao
     abstract fun destinations(): DestinationDao

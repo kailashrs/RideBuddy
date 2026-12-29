@@ -1,7 +1,7 @@
 package com.spaceboy.ridebuddy.data
 
-import androidx.room.Entity
-import androidx.room.PrimaryKey
+import androidx.room3.Entity
+import androidx.room3.PrimaryKey
 
 /**
  * A completed ride, as stored and shown in history.

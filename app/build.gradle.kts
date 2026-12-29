@@ -18,7 +18,11 @@ val releaseSigningConfigured = listOf(releaseStoreFile, releaseStorePassword, re
 
 android {
     namespace = "com.spaceboy.ridebuddy"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "com.spaceboy.ridebuddy"
@@ -111,42 +115,49 @@ ksp {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
 
     implementation(composeBom)
     androidTestImplementation(composeBom)
 
-    implementation("androidx.activity:activity-compose:1.13.0")
-    implementation("androidx.core:core-ktx:1.19.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
-    implementation("androidx.lifecycle:lifecycle-service:2.11.0")
-    implementation("androidx.room:room-runtime:2.8.5")
-    implementation("androidx.room:room-ktx:2.8.5")
-    ksp("androidx.room:room-compiler:2.8.5")
-    implementation("androidx.datastore:datastore:1.2.1")
+    implementation("androidx.activity:activity-compose:1.13.1")
+    implementation("androidx.core:core-ktx:1.20.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-service:2.11.1")
+    implementation("androidx.room3:room3-runtime:3.0.3")
+    ksp("androidx.room3:room3-compiler:3.0.3")
+    implementation("androidx.datastore:datastore:1.3.0")
     implementation("no.nordicsemi.android:ble-ktx:2.11.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-protobuf:1.11.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-protobuf:1.13.0")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material3:material3-adaptive-navigation-suite")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.ui:ui")
+    implementation("androidx.navigation3:navigation3-runtime:1.2.2")
+    implementation("androidx.navigation3:navigation3-ui:1.2.2")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-navigation3:2.11.1")
 
-    implementation("com.google.android.libraries.navigation:navigation:7.9.0")
-    // Maps Compose 7.x is compatible with Maps SDK 19.2.0 from Navigation SDK 7.9.0.
-    // v8.x requires Maps SDK 20.0.0; Navigation SDK 7.9.0 only provides 19.2.0
-    // Exclude transitive play-services-maps to avoid duplicate classes (Navigation SDK bundles it)
-    implementation("com.google.maps.android:maps-compose:7.0.0") {
+    implementation("com.google.android.libraries.navigation:navigation:8.2.0")
+    // Exclude transitive play-services-maps to avoid duplicate classes (Navigation SDK 8.2.0 bundles it).
+    implementation("com.google.maps.android:maps-compose:10.1.0") {
         exclude(group = "com.google.android.gms", module = "play-services-maps")
     }
+    implementation("com.google.maps.android:android-maps-utils-core:8.0.0") {
+        exclude(group = "com.google.android.gms", module = "play-services-maps")
+    }
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("com.squareup.okhttp3:okhttp-coroutines:5.5.1")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver3-junit4:5.5.1")
     // Compose UI tests on the JVM. The live card is a visual surface, and rendering it on a
     // device means either an emulator system image or an install; neither belongs in the
     // ordinary test loop. Robolectric's native graphics mode draws the real thing with Skia,
     // so the card can be both asserted on and looked at from `./gradlew testDebugUnitTest`.
-    testImplementation("org.robolectric:robolectric:4.17")
+    testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("androidx.test.ext:junit:1.3.0")
     testImplementation(composeBom)
     testImplementation("androidx.compose.ui:ui-test-junit4")

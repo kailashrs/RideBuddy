@@ -33,7 +33,7 @@ jobs:
         uses: android-actions/setup-android@v4
 
       - name: Install required Android SDK
-        run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+        run: sdkmanager "platforms;android-37.2" "build-tools;37.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -46,7 +46,7 @@ jobs:
 
       - name: Upload lint results
         if: always() && hashFiles('app/build/reports/lint-results-debug.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: app/build/reports/lint-results-debug.sarif
           wait-for-processing: false
@@ -107,7 +107,7 @@ jobs:
         uses: android-actions/setup-android@v4
 
       - name: Install required Android SDK
-        run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+        run: sdkmanager "platforms;android-37.2" "build-tools;37.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -181,7 +181,7 @@ jobs:
           cp "${release_apks[0]}" "release-artifacts/RideBuddy-$RELEASE_REF_NAME-release.apk"
 
       - name: Upload release APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: RideBuddy-release-${{ github.run_id }}
           path: release-artifacts/*.apk
