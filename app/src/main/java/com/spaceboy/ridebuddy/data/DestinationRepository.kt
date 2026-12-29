@@ -1,5 +1,7 @@
 package com.spaceboy.ridebuddy.data
 
+import com.google.android.gms.maps.model.LatLng
+import com.google.maps.android.SphericalUtil
 import com.spaceboy.ridebuddy.core.location.needsPlaceName
 import com.spaceboy.ridebuddy.core.navigation.NavigationDestination
 import com.spaceboy.ridebuddy.data.db.Destination
@@ -8,11 +10,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
-import kotlin.math.asin
-import kotlin.math.cos
-import kotlin.math.pow
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
  * Recent and saved destinations.
@@ -120,12 +117,6 @@ internal fun List<Destination>.nearest(latitude: Double, longitude: Double): Des
         .minByOrNull { (_, metres) -> metres }
         ?.first
 
-/** Great-circle distance; plenty precise at the tens of metres this compares. */
-internal fun distanceMetres(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-    val dLat = Math.toRadians(lat2 - lat1)
-    val dLon = Math.toRadians(lon2 - lon1)
-    val a = sin(dLat / 2).pow(2) + cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2).pow(2)
-    return 2 * EarthRadiusMetres * asin(sqrt(a))
-}
-
-private const val EarthRadiusMetres = 6_371_000.0
+/** Great-circle distance computed by Maps Utils' [SphericalUtil]. */
+internal fun distanceMetres(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double =
+    SphericalUtil.computeDistanceBetween(LatLng(lat1, lon1), LatLng(lat2, lon2))

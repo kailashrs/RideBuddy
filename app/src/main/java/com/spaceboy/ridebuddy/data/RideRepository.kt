@@ -1,5 +1,7 @@
 package com.spaceboy.ridebuddy.data
 
+import com.google.android.gms.maps.model.LatLng
+import com.google.maps.android.PolyUtil
 import com.spaceboy.ridebuddy.data.db.RideBuddyDatabase
 import com.spaceboy.ridebuddy.data.db.RideSampleSeries
 import com.spaceboy.ridebuddy.data.db.RawTelemetryDatabase
@@ -58,12 +60,17 @@ class RideRepository(
     }
 }
 
-// The route preview is a short list of coordinates stored as one text column. Coordinates
-// contain no delimiter characters, so a semicolon-and-comma encoding is unambiguous.
+// The route preview is stored using Google's encoded polyline format (ASCII 63..126), so ','
+// never appears in new values and unambiguously identifies legacy "lat,lon;..." rows.
 
-internal fun List<RoutePoint>.encode(): String = joinToString(";") { "${it.latitude},${it.longitude}" }
+internal fun List<RoutePoint>.encode(): String =
+    if (isEmpty()) "" else PolyUtil.encode(map { LatLng(it.latitude, it.longitude) })
 
-internal fun String.decodeRoute(): List<RoutePoint> = if (isEmpty()) emptyList() else split(';').map { encoded ->
-    val (latitude, longitude) = encoded.split(',')
-    RoutePoint(latitude.toDouble(), longitude.toDouble())
+internal fun String.decodeRoute(): List<RoutePoint> = when {
+    isEmpty() -> emptyList()
+    ',' in this -> split(';').map { encoded ->
+        val (latitude, longitude) = encoded.split(',')
+        RoutePoint(latitude.toDouble(), longitude.toDouble())
+    }
+    else -> PolyUtil.decode(this).map { RoutePoint(it.latitude, it.longitude) }
 }

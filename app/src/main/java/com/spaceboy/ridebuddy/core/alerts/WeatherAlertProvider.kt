@@ -1,21 +1,25 @@
 package com.spaceboy.ridebuddy.core.alerts
 
+import android.net.Uri
+import android.os.SystemClock
+import com.google.android.gms.maps.model.LatLng
+import com.google.maps.android.SphericalUtil
 import com.spaceboy.ridebuddy.core.location.RideLocation
 import com.spaceboy.ridebuddy.core.location.RideLocationTracker
 import com.spaceboy.ridebuddy.data.AppSettingsRepository
-import android.location.Location
-import android.net.Uri
-import java.net.HttpURLConnection
 import java.util.Locale
-import java.net.URL
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.coroutines.executeAsync
 
 /**
  * A forecast reading, reduced to the parts that matter on a motorcycle.
@@ -65,19 +69,22 @@ class WeatherAlertProvider(
     private val locationTracker: RideLocationTracker,
     private val settings: AppSettingsRepository,
     private val scope: CoroutineScope,
+    private val httpClient: OkHttpClient = OkHttpClient(),
+    private val elapsedRealtimeMillis: () -> Long = SystemClock::elapsedRealtime,
+    private val endpointUrl: (Double, Double) -> String = ::forecastUrl,
     private val onRisk: (String) -> Unit,
 ) {
-    private var lastCheckedAtMillis = 0L
+    private var lastCheckedAtMillis = UnsetTimestamp
     private var lastCheckedLocation: RideLocation? = null
-    private var lastAttemptAtMillis = 0L
+    private var lastAttemptAtMillis = UnsetTimestamp
 
     fun start() {
         scope.launch {
             combine(locationTracker.location, settings.settings) { _, preferences ->
-                locationTracker.freshLocation().takeIf { preferences.weatherAlerts }
+                locationTracker.freshLocation(elapsedRealtimeMillis()).takeIf { preferences.weatherAlerts }
             }.collect { location ->
                 location ?: return@collect
-                val now = System.currentTimeMillis()
+                val now = elapsedRealtimeMillis()
                 if (!shouldRefresh(location, now)) return@collect
                 lastAttemptAtMillis = now
                 val snapshot = try {
@@ -101,54 +108,33 @@ class WeatherAlertProvider(
      * location update.
      */
     private fun shouldRefresh(location: RideLocation, now: Long): Boolean {
-        if (now - lastAttemptAtMillis < RetryIntervalMillis) return false
+        if (lastAttemptAtMillis != UnsetTimestamp && now - lastAttemptAtMillis < RetryIntervalMillis) return false
         val previous = lastCheckedLocation ?: return true
-        return now - lastCheckedAtMillis >= RefreshIntervalMillis || distanceKilometres(previous, location) >= RefreshDistanceKilometres
+        return (lastCheckedAtMillis != UnsetTimestamp && now - lastCheckedAtMillis >= RefreshIntervalMillis) ||
+            distanceKilometres(previous, location) >= RefreshDistanceKilometres
     }
 
-    private suspend fun fetch(location: RideLocation): WeatherSnapshot = withContext(Dispatchers.IO) {
-        val endpoint = URL(forecastUrl(location.latitude, location.longitude))
-        val connection = endpoint.openConnection() as HttpURLConnection
-        try {
-            connection.connectTimeout = NetworkTimeoutMillis
-            connection.readTimeout = NetworkTimeoutMillis
-            connection.requestMethod = "GET"
-            connection.setRequestProperty("Accept", "application/json")
-            check(connection.responseCode in 200..299) { "Weather request failed (${connection.responseCode})" }
-            parse(JSONObject(connection.inputStream.bufferedReader().use { it.readText() }))
-        } finally {
-            connection.disconnect()
+    private suspend fun fetch(location: RideLocation): WeatherSnapshot {
+        val request = Request.Builder()
+            .url(endpointUrl(location.latitude, location.longitude))
+            .header("Accept", "application/json")
+            .build()
+        return httpClient.newCall(request).executeAsync().use { response ->
+            check(response.isSuccessful) { "Weather request failed (${response.code})" }
+            val body = withContext(Dispatchers.IO) { response.body.string() }
+            parseForecastResponse(body)
         }
     }
 
-    /**
-     * Reads the response leniently: every field has a default, so a service that drops or
-     * renames one degrades to "no warning" rather than throwing. The hourly probability is
-     * reduced to its maximum across the forecast window — the rider needs to know rain is
-     * coming, not which hour it lands in.
-     */
-    private fun parse(json: JSONObject): WeatherSnapshot {
-        val current = json.getJSONObject("current")
-        val probabilities = json.optJSONObject("hourly")
-            ?.optJSONArray("precipitation_probability")
-        val highestProbability = if (probabilities == null) 0 else {
-            (0 until probabilities.length()).maxOfOrNull { probabilities.optInt(it, 0) } ?: 0
-        }
-        return WeatherSnapshot(
-            weatherCode = current.optInt("weather_code", 0),
-            precipitationMillimetres = current.optDouble("precipitation", 0.0),
-            windGustKilometresPerHour = current.optDouble("wind_gusts_10m", 0.0),
-            upcomingPrecipitationProbability = highestProbability,
-        )
-    }
-
-    private fun distanceKilometres(first: RideLocation, second: RideLocation): Double {
-        val metres = FloatArray(1)
-        Location.distanceBetween(first.latitude, first.longitude, second.latitude, second.longitude, metres)
-        return metres[0] / 1_000.0
-    }
+    private fun distanceKilometres(first: RideLocation, second: RideLocation): Double =
+        SphericalUtil.computeDistanceBetween(
+            LatLng(first.latitude, first.longitude),
+            LatLng(second.latitude, second.longitude),
+        ) / 1_000.0
 
     private companion object {
+        const val UnsetTimestamp = Long.MIN_VALUE / 2
+
         /** Time between successful fetches from the same area. */
         const val RefreshIntervalMillis = 30 * 60 * 1_000L
 
@@ -157,9 +143,44 @@ class WeatherAlertProvider(
 
         /** Distance after which the forecast is refetched regardless of elapsed time. */
         const val RefreshDistanceKilometres = 10.0
-
-        const val NetworkTimeoutMillis = 10_000
     }
+}
+
+@Serializable
+internal data class OpenMeteoForecastResponse(
+    val current: OpenMeteoCurrent = OpenMeteoCurrent(),
+    val hourly: OpenMeteoHourly? = null,
+)
+
+@Serializable
+internal data class OpenMeteoCurrent(
+    @SerialName("weather_code") val weatherCode: Int = 0,
+    val precipitation: Double = 0.0,
+    @SerialName("wind_gusts_10m") val windGusts10m: Double = 0.0,
+)
+
+@Serializable
+internal data class OpenMeteoHourly(
+    @SerialName("precipitation_probability") val precipitationProbability: List<Int?> = emptyList(),
+)
+
+private val WeatherJson = Json {
+    ignoreUnknownKeys = true
+    coerceInputValues = true
+}
+
+/**
+ * Decodes the forecast response leniently: every field has a default, so a service that drops
+ * or renames one degrades to "no warning" rather than throwing.
+ */
+internal fun parseForecastResponse(body: String): WeatherSnapshot {
+    val parsed = WeatherJson.decodeFromString(OpenMeteoForecastResponse.serializer(), body)
+    return WeatherSnapshot(
+        weatherCode = parsed.current.weatherCode,
+        precipitationMillimetres = parsed.current.precipitation,
+        windGustKilometresPerHour = parsed.current.windGusts10m,
+        upcomingPrecipitationProbability = parsed.hourly?.precipitationProbability?.filterNotNull()?.maxOrNull() ?: 0,
+    )
 }
 
 /**

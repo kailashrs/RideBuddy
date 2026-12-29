@@ -1,6 +1,7 @@
 package com.spaceboy.ridebuddy.data
 
 import android.util.Log
+import com.google.android.gms.maps.model.LatLng
 import com.spaceboy.ridebuddy.domain.TelemetryFrame
 import com.spaceboy.ridebuddy.domain.BikeConnection
 import com.spaceboy.ridebuddy.domain.BikeConnectionState
@@ -506,20 +507,17 @@ internal fun List<RideSample>.performancePreRoll(
 private const val MaximumPerformancePreRollMillis = 10_000L
 
 /**
- * Thins a route to at most [maxPoints] evenly spaced points for the history preview.
- *
- * Evenly spaced by index rather than distance: cheap, and it preserves the route's overall
- * shape, which is all a thumbnail needs. The full trace lives in the stored samples.
+ * Thins a route to at most [maxPoints] points for the history preview using Ramer–Douglas–Peucker
+ * simplification so corners survive while straight segments collapse.
  */
-private fun List<RideSample>.routePreview(maxPoints: Int = 32): List<RoutePoint> {
+private fun List<RideSample>.routePreview(maxPoints: Int = 64): List<RoutePoint> {
     val points = mapNotNull { sample ->
         val latitude = sample.latitude ?: return@mapNotNull null
         val longitude = sample.longitude ?: return@mapNotNull null
-        RoutePoint(latitude, longitude)
+        LatLng(latitude, longitude)
     }
-    if (points.size <= maxPoints) return points
-    val step = (points.lastIndex.toDouble() / (maxPoints - 1)).coerceAtLeast(1.0)
-    return List(maxPoints) { index -> points[(index * step).toInt().coerceAtMost(points.lastIndex)] }
+    return points.simplifiedTo(maxPoints, initialToleranceMetres = 10.0)
+        .map { RoutePoint(it.latitude, it.longitude) }
 }
 
 /**

@@ -2,6 +2,7 @@ package com.spaceboy.ridebuddy.core.navigation
 
 import java.net.URI
 import android.net.Uri
+import androidx.core.net.toUri
 
 // Reading a shared Maps link. Pure text in, coordinates or a searchable place name out; no
 // network, no Android. The network side of resolving a destination - expanding a short link
@@ -77,7 +78,7 @@ private fun extractNavigationQuery(value: String): String = navigationQuery(valu
 
 /** The decoded place parameter of a Maps-style URL, whichever name the link used for it. */
 private fun navigationQuery(value: String): String? = runCatching {
-    val uri = Uri.parse(value)
+    val uri = value.toUri()
     if (!uri.isHierarchical) return null
     listOf("destination", "query", "q").firstNotNullOfOrNull(uri::getQueryParameter)
 }.getOrNull()

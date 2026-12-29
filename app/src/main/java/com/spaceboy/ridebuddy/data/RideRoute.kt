@@ -1,5 +1,8 @@
 package com.spaceboy.ridebuddy.data
 
+import com.google.android.gms.maps.model.LatLng
+import com.google.maps.android.PolyUtil
+
 /** A route tolerates more detail than a chart before its shape stops improving. */
 internal const val MaxRoutePoints = 1_000
 
@@ -11,9 +14,29 @@ internal const val MaxRoutePoints = 1_000
  */
 internal fun rideRoute(ride: Ride, samples: List<RideSample>, maxPoints: Int): List<Pair<Double, Double>> {
     val recorded = samples.mapNotNull { sample ->
-        sample.latitude?.let { latitude -> sample.longitude?.let { longitude -> latitude to longitude } }
+        val latitude = sample.latitude ?: return@mapNotNull null
+        val longitude = sample.longitude ?: return@mapNotNull null
+        LatLng(latitude, longitude)
     }
-    return recorded.ifEmpty { ride.routePreview.map { it.latitude to it.longitude } }.downsampled(maxPoints)
+    val source = recorded.ifEmpty { ride.routePreview.map { LatLng(it.latitude, it.longitude) } }
+    return source.simplifiedTo(maxPoints).map { it.latitude to it.longitude }
+}
+
+/**
+ * Simplifies a path with Ramer–Douglas–Peucker ([PolyUtil.simplify]) so corners and switchbacks
+ * survive thinning while straight segments collapse. Tolerance doubles up to four times if needed,
+ * with a hard [downsampled] cap for pathological zigzag traces.
+ */
+internal fun List<LatLng>.simplifiedTo(maxPoints: Int, initialToleranceMetres: Double = 3.0): List<LatLng> {
+    if (size <= maxPoints) return this
+    var tolerance = initialToleranceMetres
+    var simplified = this
+    repeat(4) {
+        simplified = PolyUtil.simplify(simplified, tolerance)
+        if (simplified.size <= maxPoints) return simplified
+        tolerance *= 2.0
+    }
+    return simplified.downsampled(maxPoints)
 }
 
 /**

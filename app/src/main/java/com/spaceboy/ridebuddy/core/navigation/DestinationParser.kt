@@ -3,12 +3,11 @@ package com.spaceboy.ridebuddy.core.navigation
 import com.spaceboy.ridebuddy.core.location.awaitAddress
 import com.spaceboy.ridebuddy.core.location.RideLocationLabeler
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
-import java.net.HttpURLConnection
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.coroutines.executeAsync
 import java.net.URI
-import java.net.URL
 import java.util.Locale
 
 data class NavigationDestination(val latitude: Double, val longitude: Double, val title: String)
@@ -23,7 +22,12 @@ data class NavigationDestination(val latitude: Double, val longitude: Double, va
  * all. Only a recognised short link is expanded, and only then is geocoding used. Every
  * network step is deadline-bounded, because this runs while a rider is waiting to set off.
  */
-class DestinationParser(private val labeler: RideLocationLabeler) {
+class DestinationParser internal constructor(
+    private val labeler: RideLocationLabeler,
+    private val httpClient: OkHttpClient = OkHttpClient(),
+    private val shortLinkHosts: Set<String> = ShortLinkHosts,
+    private val upgradeHttpToHttps: Boolean = true,
+) {
 
     /** Resolves [rawValue] to a destination, or fails with a rider-readable reason. */
     suspend fun parse(rawValue: String): Result<NavigationDestination> = try {
@@ -52,26 +56,26 @@ class DestinationParser(private val labeler: RideLocationLabeler) {
     }
 
     private fun isGoogleShortLink(value: String): Boolean = runCatching {
-        URI(value).host?.lowercase(Locale.ROOT) in ShortLinkHosts
+        URI(value).host?.lowercase(Locale.ROOT) in shortLinkHosts
     }.getOrDefault(false)
 
     /**
-     * The full URL behind a short link. The platform follows the redirects; one deadline bounds
-     * the whole chain, and each connection's own timeouts bound a single stalled hop.
+     * The full URL behind a short link. OkHttp follows redirects and cancels the in-flight call
+     * immediately when the coroutine deadline expires. Legacy `http://` short links are upgraded
+     * to `https://` up front so cleartext restrictions never block them.
      */
     private suspend fun expandWithinDeadline(value: String): String = withTimeoutOrNull(MaxExpansionMillis) {
-        runInterruptible(Dispatchers.IO) {
-            val connection = URL(value).openConnection() as HttpURLConnection
-            try {
-                connection.instanceFollowRedirects = true
-                connection.connectTimeout = HopTimeoutMillis
-                connection.readTimeout = HopTimeoutMillis
-                connection.setRequestProperty("User-Agent", "RideBuddy/1")
-                connection.responseCode
-                connection.url.toString()
-            } finally {
-                connection.disconnect()
-            }
+        val targetUrl = if (upgradeHttpToHttps && value.startsWith("http://", ignoreCase = true)) {
+            "https://" + value.substring("http://".length)
+        } else {
+            value
+        }
+        val request = Request.Builder()
+            .url(targetUrl)
+            .header("User-Agent", "RideBuddy/1")
+            .build()
+        httpClient.newCall(request).executeAsync().use { response ->
+            response.request.url.toString()
         }
     } ?: throw DestinationExpansionTimeoutException()
 
@@ -105,7 +109,6 @@ class DestinationParser(private val labeler: RideLocationLabeler) {
 
         /** Total budget for expanding a short link, across all its hops. */
         const val MaxExpansionMillis = 15_000L
-        const val HopTimeoutMillis = 8_000
     }
 }
 

@@ -35,6 +35,9 @@ internal fun Writer.writeGpx(ride: Ride, samples: List<RideSample>) {
     samples.forEach { sample ->
         val latitude = sample.latitude ?: return@forEach
         val longitude = sample.longitude ?: return@forEach
+        if (!latitude.isFinite() || !longitude.isFinite() || latitude !in -90.0..90.0 || longitude !in -180.0..180.0) {
+            return@forEach
+        }
         gpx.startTag(Namespace, "trkpt")
         gpx.attribute(null, "lat", String.format(Locale.US, "%.7f", latitude))
         gpx.attribute(null, "lon", String.format(Locale.US, "%.7f", longitude))
